@@ -207,16 +207,30 @@ label (\texttt{syscall.numbers}, \texttt{kernel.randstruct},
 cryptographically separated but operationally one secret: replace
 the seed, rebuild, and every layer changes coherently. Same seed
 plus same source produces byte-identical builds, which keeps the
-system reproducible and auditable --- an important property for a
-defense whose value is uniqueness: the defender can rebuild and
-verify exactly what is deployed.
+system reproducible and auditable when the operator chooses to
+retain the seed: the defender can rebuild and verify exactly what
+is deployed.
 
 The seed is consumed only at build time. No shipped binary
 consults it at runtime; the permutations are baked into code,
-tables, and headers. A production deployment holds a private seed
-per customer or tenant in the build farm and publishes only
+tables, and headers. A production deployment may hold a private
+seed per customer or tenant in the build farm and publish only
 binaries; the public repository's seed exists so anyone can
-reproduce the proof-of-concept build.
+reproduce the proof-of-concept build. But neither a shared seed
+nor a stored seed is inherent to the design --- both are
+conveniences of the demonstration implementation. For
+single-shot, full-image builds (an ATM image, say), the builder
+can generate many seeds, use each transiently for one machine's
+image, and then forget it: build, image, discard the seed.
+Nothing remains in a central store to steal, and no two machines
+need share an ABI. The tradeoff is exact and should be chosen
+deliberately: a forgotten seed cannot rebuild or reproduce that
+image, so every update --- including a one-line fix --- is a
+fresh full-image build and reimage under a new seed. Where
+incremental updates or byte-for-byte audit matter, retain the
+seed under build-farm controls; where the image is already
+replaced wholesale, forgetting the seed removes the store
+entirely.
 
 \subsection{The scrambling stack}
 
@@ -559,7 +573,12 @@ operator-controlled images, rebuilt centrally and pushed to a
 fleet; commodity malware and skimmer payloads are built once
 against stock Linux and would fail to bind. Per-store or
 per-machine seeds bound the value of reverse-engineering any one
-captured unit.
+captured unit. These are also the natural home of transient
+seeds (Section~\ref{sec:design}): a single-shot full image per
+machine, built under a seed that is then forgotten, leaves no
+seed store to compromise and makes every unit unique --- at the
+price that updates are full reimages, which this deployment class
+already performs.
 \item \textbf{Embassies and other sovereign sites.} Small,
 high-value installations whose operators already build or vet
 their own images and where mass-exploitation tooling, not a
@@ -622,7 +641,7 @@ the structural differences.
  & Code signing & Encrypted Execution \\
 \midrule
 Discriminant & One signature check at the gate & In-depth: syscall numbers, calling convention, symbols, errno, ELF ID, procfs schema \\
-Secret & Single private key / trusted root; a central store to protect and to attack & Per-machine (or per-site/per-tenant) seed; no single secret whose compromise unlocks the fleet \\
+Secret & Single private key / trusted root; a central store to protect and to attack & Per-machine (or per-site/per-tenant) seed; for single-shot images the seed need not be stored at all --- used transiently, then forgotten \\
 Failure mode & Bypass the verification --- or steal the key --- and the gate admits anything; the check is binary & Recovering one target's permutation re-targets that target only; the next seed is a fresh problem \\
 Rotation & Re-keying means redistributing trust anchors to every verifier & Reimage with a different seed; no verifier fleet to update \\
 Injected / eval'd code & A signed interpreter will happily \texttt{eval} unsigned payload text; signing governs the binary, not what it later interprets & Injected code assuming the canonical ABI cannot bind --- there is no canonical ABI to eval against \\
@@ -644,10 +663,13 @@ bypass: its discriminant is distributed down to function calling
 conventions, so there is no one check to patch out, and the
 secret is per-machine rather than a central store --- compromising
 one seed, or reverse-engineering one binary, yields that target,
-not the fleet. (The build system that holds seeds still needs
-protection; the claim is that no \emph{single} secret unlocks
-every deployment, and rotation is a reimage, which the use cases
-above already do routinely.)
+not the fleet. (Where seeds are retained, the build system that
+holds them still needs protection; but retention is optional.
+For single-shot full-image deployments the seed can be transient
+--- generated, used, and forgotten --- so there is no store to
+attack at all, at the cost of full-reimage updates. Either way,
+no \emph{single} secret unlocks every deployment, and rotation
+is a reimage, which the use cases above already do routinely.)
 
 Second, the mechanisms cover different attack classes. Signing
 governs artifacts; it says nothing about code that arrives as
