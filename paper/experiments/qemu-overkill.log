@@ -1,0 +1,45 @@
+c[?7l[2J[0mSeaBIOS (version 1.16.3-debian-1.16.3-2)
+
+
+iPXE (https://ipxe.org) 00:03.0 CA00 PCI2.10 PnP PMM+BEFCAE00+BEF0AE00 CA00
+Press Ctrl-B to configure iPXE (PCI 00:03.0)...                                                                               
+
+
+Booting from ROM...
+c[?7l[2J=== TARGET overkill ===
+-- in-closure hello-dyn
+HELLO-OK 42
+exit=0
+-- A1 static-hello
+Segmentation fault
+exit=139
+-- A2 dynamic-hello
+Segmentation fault
+exit=139
+-- A3 preload
+exit=0
+-- A4 rop-host
+ROP-HOST-START
+exit=224
+-- A5 scraper
+SCRAPER-FOUND VmRSS:	      48 kB
+exit=0
+-- BENCH x5
+BENCH getpid n=10000000 sec=7.7125 ns_per=771.2 acc=270000000
+BENCH write n=10000000 sec=15.2450 ns_per=1524.5 acc=280000000
+BENCH macro sec=2.2481 rc=0
+BENCH getpid n=10000000 sec=7.2205 ns_per=722.0 acc=6290000000
+BENCH write n=10000000 sec=16.2250 ns_per=1622.5 acc=6300000000
+BENCH macro sec=2.0961 rc=0
+BENCH getpid n=10000000 sec=6.7364 ns_per=673.6 acc=12310000000
+BENCH write n=10000000 sec=14.2969 ns_per=1429.7 acc=12320000000
+BENCH macro sec=2.1761 rc=0
+BENCH getpid n=10000000 sec=6.8764 ns_per=687.6 acc=18330000000
+BENCH write n=10000000 sec=14.2889 ns_per=1428.9 acc=18340000000
+BENCH macro sec=2.1401 rc=0
+BENCH getpid n=10000000 sec=7.6645 ns_per=766.4 acc=24350000000
+qemu-system-x86_64: terminating on signal 15 from pid 182789 (bash)
+NCH macro sec=2.1641 rc=0
+=== DONE overkill ===
+reboot: System halted
+qemu-system-x86_64: terminating on signal 15 from pid 182776 (timeout)

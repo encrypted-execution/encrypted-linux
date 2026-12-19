@@ -1,0 +1,578 @@
+\documentclass[10pt,letterpaper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=1in]{geometry}
+\usepackage[hidelinks]{hyperref}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{tabularx}
+\usepackage{booktabs}
+\usepackage{authblk}
+\usepackage{enumitem}
+\usepackage[backend=biber,style=numeric,sorting=none,maxbibnames=99]{biblatex}
+\addbibresource{refs.bib}
+
+\lstset{
+    basicstyle=\ttfamily\small,
+    breaklines=true,
+    columns=fullflexible,
+    keepspaces=true,
+    showstringspaces=false,
+    frame=single,
+    rulecolor=\color{gray!40},
+    backgroundcolor=\color{gray!5},
+}
+
+% TODO markers: claims that need evidence or author review before submission.
+\newcommand{\todo}[1]{\textcolor{red}{\textbf{[TODO: #1]}}}
+
+\title{Encrypted Linux: Per-Build ABI Scrambling\\
+as a Binding-Denial Mechanism}
+
+\author[1]{Archishmat Gore}
+\affil[1]{Encrypted Execution \quad \texttt{me@archisgore.com}}
+
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Software diversity defenses usually randomize where code and data
+sit. This paper describes a system that randomizes what the
+interfaces \emph{are}. \emph{Encrypted Linux} is a bootable Linux
+distribution in which the kernel, the C library, and the compiler
+toolchain are all scrambled per-build from a single 256-bit master
+seed: syscall numbers are 64-bit HMAC-derived values with no
+canonical numbering anywhere in the system, the argument-register
+calling convention is permuted in the compiler backend, external
+symbols are mangled per-build, kernel struct layouts are randomized
+with \texttt{CONFIG\_RANDSTRUCT\_FULL}, and --- in the current v3
+stack --- errno values are permuted, ELF files carry a per-build
+\texttt{EI\_OSABI} stamp the kernel enforces at \texttt{exec} time,
+and \texttt{/proc/[pid]/status} field names are renamed. Legitimate
+software rebuilt inside the closure runs normally, including
+software compiled inside the running system by a bundled toolchain.
+Software built outside the closure does not merely run badly; it
+fails to \emph{bind}: a stock binary is rejected by the kernel
+before the loader runs, a scrambled binary segfaults on a stock
+host, and a binary from one seed faults on a kernel built from
+another seed. We describe the design, the seed-derivation scheme
+that keeps nine scrambling layers mutually consistent, the
+implementation in a QEMU-verified x86-64 system (Linux 6.6, musl),
+and captured cross-host failure evidence. We are explicit about
+what this is not: the seed is recoverable from any scrambled binary
+on disk, so this is a binding-denial and attack-cost mechanism, not
+a confidentiality boundary; closed-source binaries that cannot be
+rebuilt cannot enter the closure, and we discuss that limitation
+directly. To our knowledge, no prior publicly documented system
+combines per-build scrambling across the syscall, calling-convention,
+symbol, errno, and ELF-identification layers of a complete bootable
+Linux system from one seed. Source is open (Apache-2.0) at
+\url{https://github.com/encrypted-execution/encrypted-linux}.
+\end{abstract}
+
+\section{Introduction}
+
+Almost every exploit payload, webshell, and piece of commodity
+malware is built against a \emph{canonical} platform: canonical
+syscall numbers, the System V argument-register convention,
+canonical libc symbol names, canonical errno values, canonical ELF
+identification bytes. The payload author compiles once, on their
+own machine, and the artifact binds to the victim's machine because
+both implement the same published ABI. Address-space layout
+randomization (ASLR) and its descendants raise the cost of finding
+things \cite{larsen_sok}, but they leave the interfaces themselves
+intact: a payload that survives the layout lottery still speaks the
+canonical language.
+
+Encrypted Linux takes the complementary position: change the
+language. If every interface a binary must bind to --- syscall
+numbers, calling convention, symbol names, error codes, ELF
+identification, procfs schema --- is re-derived per-build from a
+seed the payload author does not have, then a stock payload does
+not need to be detected. It fails to bind, the way a binary for one
+architecture fails on another. Legitimate software pays a rebuild;
+the attacker pays a per-target reverse-engineering and re-targeting
+cost, and any artifact they build for one deployment is useless
+against the next.
+
+This is the build-time half of a two-part design. The runtime half
+--- continuous in-kernel code re-randomization with honey-trap
+tripwires on superseded code --- is described in a companion
+preprint \cite{gore_evasive}. The two compose additively: this
+paper's system removes the stable interface; the companion removes
+the stable layout. We call the composition E\textsuperscript{2}
+Linux (Encrypted + Evasive); this paper covers the Encrypted half
+only, and evaluates it on its own.
+
+Contributions:
+
+\begin{enumerate}[leftmargin=*]
+\item A complete, bootable Linux system (kernel, musl libc,
+toolchain) in which nine interface layers are scrambled per-build
+from one seed, with the derivation scheme that keeps them mutually
+consistent (Section~\ref{sec:design}).
+\item The specific mechanisms at the layers prior diversity work
+has not scrambled together: 64-bit HMAC syscall numbers with
+sorted-table dispatch, a compiler-backend argument-register ABI
+permutation with an ELF entry bridge, per-build symbol mangling,
+errno permutation, a kernel-enforced per-build ELF
+\texttt{EI\_OSABI} gate, and procfs schema renaming
+(Section~\ref{sec:impl}).
+\item Captured cross-host evidence: the same binary runs on its own
+seed, segfaults on stock Ubuntu 24.04, and faults on a
+different-seed kernel; a stock-OSABI binary is rejected with
+\texttt{ENOEXEC} before loading; software compiled inside the
+running system works (Section~\ref{sec:eval}).
+\item An explicit account of the limits: seed recoverability,
+the closed-binary (COTS) problem, and the layers we have not
+scrambled (Section~\ref{sec:limits}).
+\end{enumerate}
+
+We hedge novelty the same way throughout: individual layers have
+prior art, cited in Section~\ref{sec:related}; the claim is the
+combination, at whole-system scope, from one seed, in a system
+that boots and compiles its own software.
+
+\section{Background and Threat Model}
+\label{sec:threat}
+
+\textbf{Binding.} A dynamically linked ELF binary binds to its host
+at several distinct moments: the kernel checks ELF identification
+and maps segments (\texttt{binfmt\_elf}); the dynamic loader
+resolves symbol names against libc; compiled code passes arguments
+in the registers the ABI specifies; syscall stubs load numbers the
+kernel's dispatch table recognizes; error paths branch on errno
+values; tooling scrapes procfs by field name. Each binding is a
+place where a per-build secret can be interposed, and each
+interposition converts a class of stock artifacts from ``runs'' to
+``fails.''
+
+\textbf{Attacker.} We consider an attacker who delivers a
+pre-built artifact --- a dropped binary, a webshell's native
+helper, a ROP chain constructed offline against a stock libc, a
+privilege-escalation enumerator --- without prior access to the
+target's binaries. This is the commodity-malware and
+mass-exploitation case, and the case where per-target uniqueness
+has the most leverage: the attacker's economics depend on one
+artifact binding everywhere.
+
+We do \emph{not} claim protection against an attacker who already
+has read access to a scrambled binary on the target. The ABI
+permutation is recoverable by disassembling a few function
+prologues; the seed file in the public repository is deliberately
+public, and even with a private per-deployment seed the
+\emph{permutation} is observable in the artifacts. Encrypted Linux
+is therefore not a confidentiality boundary and not a substitute
+for patching, sandboxing, or access control. It is a mechanism
+that (a) denies binding to stock artifacts, (b) forces
+per-deployment re-targeting, and (c) makes the resulting failures
+loud (segfault, \texttt{ENOEXEC}, garbage schema) rather than
+silent. Logic bugs, data-only attacks, and compromise of the build
+farm are out of scope.
+
+\section{Design}
+\label{sec:design}
+
+\subsection{One seed, labeled derivations}
+
+A single file, \texttt{seed}, holds 256 bits. Every scrambling
+layer derives its permutation via HMAC-SHA256 under a distinct
+label (\texttt{syscall.numbers}, \texttt{kernel.randstruct},
+\texttt{user.abi}, \texttt{kernel.errno}, \texttt{elf.osabi},
+\texttt{kernel.proc\_schema}, \ldots), so layers are
+cryptographically separated but operationally one secret: replace
+the seed, rebuild, and every layer changes coherently. Same seed
+plus same source produces byte-identical builds, which keeps the
+system reproducible and auditable --- an important property for a
+defense whose value is uniqueness: the defender can rebuild and
+verify exactly what is deployed.
+
+The seed is consumed only at build time. No shipped binary
+consults it at runtime; the permutations are baked into code,
+tables, and headers. A production deployment holds a private seed
+per customer or tenant in the build farm and publishes only
+binaries; the public repository's seed exists so anyone can
+reproduce the proof-of-concept build.
+
+\subsection{The scrambling stack}
+
+Table~\ref{tab:stack} lists the nine layers. Three design choices
+deserve emphasis.
+
+\textbf{Syscall numbers are 64-bit, not permuted-small.} An
+earlier iteration permuted syscall numbers within a small slot
+space; that leaves brute force and accidental-collision semantics
+on the table (a wrong number may still name a real syscall). The
+current design derives each syscall's number as a 64-bit
+HMAC output. The kernel binary-searches a sorted table mapping
+scrambled number to canonical index, then dispatches through the
+ordinary \texttt{sys\_call\_table}. A guessed or stock number
+matches a valid entry with probability $\approx 365/2^{64}$; in
+practice it matches nothing and the call fails. Userspace pays for
+64-bit immediates in syscall stubs (\texttt{movabsq} in musl's
+hand-written asm), which is the honest cost of the cardinality.
+
+\textbf{The calling convention is scrambled in the compiler, not
+patched afterward.} GCC's x86-64 backend externalizes
+\texttt{x86\_64\_int\_parameter\_registers[6]} to a seed-generated
+header; the first argument may arrive in any of the six registers
+the seed selects (720 permutations). Because the permutation is in
+code generation, every compiled function --- including libc ---
+agrees, and ROP gadgets harvested from the scrambled libc have the
+wrong convention baked in: \texttt{pop \%rdi; ret} no longer loads
+argument zero. The one place the canonical convention cannot be
+avoided is the kernel-to-userspace handoff, where the ELF spec
+fixes the initial stack/register state; musl's \texttt{\_start} is
+patched with a one-instruction entry bridge
+(\texttt{mov \%rsp, \%r<X>}, $X$ the seed's argument-zero register)
+that translates the canonical handoff into the scrambled C ABI.
+
+\textbf{Cheap layers are still worth taking.} Errno permutation
+(POSIX guarantees names, not numbers; 133 values, Fisher--Yates
+permuted in both kernel UAPI headers and musl), the
+\texttt{EI\_OSABI} gate (a per-build byte in ELF identification
+byte 7, enforced in \texttt{binfmt\_elf} with \texttt{-ENOEXEC}),
+and \texttt{/proc/[pid]/status} field renaming are each small
+patches. Their value is coverage of binding surfaces that stock
+tooling assumes: payloads that branch on \texttt{errno == EACCES},
+uploaded stock ELFs, and privesc enumerators that scrape procfs by
+field name.
+
+\begin{table}[t]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}lXl@{}}
+\toprule
+Layer & Mechanism & Cardinality \\
+\midrule
+Syscall dispatch & 64-bit HMAC numbers, sorted-table lookup & $2^{64}$ \\
+Kernel structs & \texttt{RANDSTRUCT\_FULL} per-build seed & 256-bit seed \\
+musl syscall stubs & 64-bit \texttt{\_\_NR\_*} values, \texttt{movabsq} asm & matches kernel \\
+Arg-register ABI & GCC backend permutation of 6 registers & $6! = 720$ \\
+Symbol names & \texttt{<name>\_\_abi\_<8hex>} mangling & per-symbol \\
+ELF entry bridge & \texttt{\_start} register translation & matches ABI \\
+Errno values (v3) & Fisher--Yates over 133 errnos & $133!$ \\
+ELF \texttt{EI\_OSABI} (v3) & per-build byte, kernel-enforced & 192 values \\
+procfs schema (v3) & \texttt{status} field renaming & per-field \\
+\bottomrule
+\end{tabularx}
+\caption{The scrambling stack. Every layer derives from the one
+master seed under a distinct HMAC label.}
+\label{tab:stack}
+\end{table}
+
+\section{Implementation}
+\label{sec:impl}
+
+The system is x86-64, Linux 6.6, musl libc, built in Docker and
+verified booting under QEMU (TCG); captured boot logs show
+Linux 6.6.30. The repository is Apache-2.0
+with CI that runs unit tests on every push and a full image build
+plus QEMU smoke boot (including in-VM compilation) on schedule.
+
+\textbf{Kernel.} Syscall dispatch in
+\texttt{arch/x86/entry/common.c} consults a generated sorted table
+(\texttt{el\_syscall\_lookup.h}) before the canonical table.
+\texttt{CONFIG\_RANDSTRUCT\_FULL} uses the upstream GCC plugin with
+a seed derived from the master seed, installed into the kernel
+tree before building, so struct layouts are reproducible per
+build. The v3 patches replace errno UAPI headers with the permuted
+values, add the \texttt{EI\_OSABI} check to \texttt{binfmt\_elf},
+and rewrite the field-name literals in
+\texttt{fs/proc/task\_mmu.c}.
+
+\textbf{libc.} musl's \texttt{bits/syscall.h.in} is rewritten with
+64-bit syscall numbers; seven hand-written x86-64 asm files are
+patched to load them with \texttt{movabsq}. Errno definitions in
+\texttt{bits/errno.h} take the same permutation as the kernel.
+musl serves as the system dynamic loader
+(\texttt{/lib/ld-musl-x86\_64.so.1}) in the initramfs.
+
+\textbf{Toolchain.} The scrambling GCC is built from a backend
+patch (\texttt{patches/scramble-gcc-v0.patch}) plus a symbol-mangling
+plugin; a post-pass mangler (\texttt{objcopy}-based) produces
+byte-identical symbol output, and both paths are unit-tested
+(12/12 plugin checks, 5/5 post-pass checks, 9/9 arg-register
+checks, 19 unit checks in the demo target overall). The bootable
+image bundles a working toolchain: the auto-demo compiles
+\texttt{hello.c} \emph{inside} the running VM and executes the
+result, which is the closure property in miniature --- the system
+can extend itself without leaving the scrambled ABI.
+
+\textbf{Build.} From a clean amd64 host: unit tests in
+$\sim$30\,s, full kernel+musl+busybox image in $\sim$15\,min,
+toolchain image $\sim$10\,min more. The overkill \texttt{bzImage}
+is 898\,KB; the no-toolchain rootfs is 730\,KB compressed; the
+toolchain rootfs is 70\,MB (repository STATE.md, May 2026).
+
+\section{Evaluation}
+\label{sec:eval}
+
+Our evaluation is deliberately scoped to what the evidence
+supports: binding failure, demonstrated with captured terminal
+output and a per-artifact matrix from a December 2026 rebuild,
+closure (legitimate software works), and TCG-measured overhead.
+Large-corpus compatibility and native overhead are not yet
+measured; Section~\ref{sec:gaps} states exactly what is missing
+rather than estimating it.
+
+\subsection{Cross-host binding failure}
+
+The same \texttt{hello} binary, built inside the closure:
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+Target & Result \\
+\midrule
+Native VM (same seed) & runs, exit 0 \\
+Stock Ubuntu 24.04 & segfault, exit 139 \\
+Different-seed VM & \#GP fault, panic exitcode \texttt{0x0b} \\
+Old 10-bit-slot VM & \#GP fault \\
+\bottomrule
+\end{tabular}
+\caption{Cross-host failure matrix (captured output in the
+repository's \texttt{docs/DEMO-EVIDENCE.md}).}
+\label{tab:crosshost}
+\end{table}
+
+The failure modes are instructive. On stock Ubuntu the binary dies
+in musl initialization: its permuted syscall numbers name nothing
+(or the wrong syscall --- permuted \texttt{arch\_prctl} 329 is
+stock \texttt{pkey\_alloc}) and the garbage return is fatal. On a
+different-seed kernel the same source built from a different seed
+produces a mutually incompatible binary: seed-A's \texttt{hello}
+faults in \texttt{static\_init\_tls} on seed-B's kernel, while
+seed-B's own \texttt{hello} runs. Two seeds are two architectures,
+for binding purposes.
+
+In the v3 stack the failure moves earlier and gets cleaner: a
+binary with canonical \texttt{EI\_OSABI=0} is rejected by the
+kernel with \texttt{ENOEXEC} before the loader runs
+(\texttt{ELF: not found}, exit 2 in the captured boot), while the
+stamped binary runs and reports permuted errno
+(\texttt{ENOENT} as 88, canonical 2) and renamed procfs fields
+(\texttt{VmRSS} as \texttt{Zibble023}).
+
+\subsection{Closure: legitimate software works}
+
+The bundled-toolchain image boots, compiles \texttt{hello.c}
+inside the VM with the in-closure compiler, and runs the result
+(exit 0), in CI as well as in the captured demo. BusyBox runs as
+the userland. This is the property that separates binding denial
+from mere breakage: the system is a coherent platform for software
+built inside it, not a honeypot that runs nothing.
+
+\subsection{Bind-failure matrix by artifact}
+\label{sec:matrix}
+
+In December 2026 we rebuilt all three targets from source
+(Linux 6.6.30, musl 1.2.5, BusyBox 1.36.1, GCC 13.3; identical
+tinyconfig-based kernel configuration, randstruct and the
+scrambling patches being the only differences) and ran five
+stock-built artifacts against each under QEMU TCG
+(\texttt{-m 4G -accel tcg}). The artifacts: (A1) a static musl
+hello; (A2) a dynamic glibc hello, with the stock loader and libc
+present in every rootfs; (A3) a stock \texttt{LD\_PRELOAD} shim
+overriding \texttt{printf} and emitting via the canonical
+\texttt{write} syscall number, injected into each target's
+in-closure dynamic hello; (A4) an in-closure host pivoting to a
+ROP chain built from stock musl addresses
+(\texttt{pop \%rdi; ret} gadget, \texttt{system}, \texttt{exit});
+(A5) an in-closure scraper grepping \texttt{VmRSS} from
+\texttt{/proc/self/status}. In-closure hello ran on all three
+targets (exit 0), confirming closure before testing denial.
+
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}lXXX@{}}
+\toprule
+Artifact & Stock & Overkill & v3 \\
+\midrule
+A1 static hello & runs, exit 0 & segfault, exit 139 & rejected, exit 2 \\
+A2 dynamic hello & runs, exit 0 & segfault, exit 139 & rejected, exit 2 \\
+A3 preload shim & \texttt{PRELOAD-OK}, exit 0 & silent, exit 0 & silent, exit 0 \\
+A4 ROP chain & \texttt{ROP-OK}, exit 0 & no output, exit 224 & no output, exit 0 \\
+A5 procfs scraper & \texttt{VmRSS} found, exit 0 & \texttt{VmRSS} found, exit 0 & blank, exit 4 \\
+\bottomrule
+\end{tabularx}
+\caption{Bind-failure matrix, December 2026 rebuild. A1/A2 fail
+at the syscall layer on overkill and at the \texttt{EI\_OSABI}
+gate on v3. A3 binds (symbol names in this image build are
+canonical; mangling is a toolchain property) but its canonical
+syscall names nothing, so the override emits nothing. A4's
+stock-address chain executes on stock and produces no output on
+either scrambled target. A5 is denied only where procfs fields
+are renamed. Raw QEMU logs and artifact sources accompany the
+paper source in the repository.}
+\label{tab:matrix}
+\end{table}
+
+Two readings matter. First, the layers deny independently:
+removing the v3 gate (overkill column) still denies A1--A4, and
+the procfs rename denies A5, which no syscall-layer defense
+touches because the scraper is legitimate in-closure software
+with a canonical schema assumption. Second, A3 is the honest
+weak cell: in the image build, symbol names are canonical, so
+the shim \emph{binds}; it is the scrambled syscall number that
+silences it. Symbol mangling would deny the bind itself, but
+that layer lives in the scrambling toolchain, not the image
+build measured here, and we do not claim it from this matrix.
+
+\subsection{What we have not measured}
+\label{sec:gaps}
+
+\begin{itemize}[leftmargin=*]
+\item \textbf{Overhead, TCG-measured only.} In the same
+December 2026 rebuild, an in-closure benchmark ran
+$10^7$-iteration \texttt{getpid} and \texttt{write}-to-
+\texttt{/dev/null} loops plus a BusyBox macro workload (200
+iterations of \texttt{ls} + \texttt{grep}), five runs per target
+under identical QEMU TCG conditions; medians: \texttt{getpid}
+5.60\,s stock, 7.22\,s overkill, 6.73\,s v3; \texttt{write}
+10.24\,s stock, 14.77\,s overkill (four runs; one serial log
+line was lost), 15.60\,s v3; macro 1.91\,s stock, 2.16\,s
+overkill, 1.95\,s v3. Syscall-dense loops are thus
+$\sim$20--50\% slower under TCG, the macro workload within
+$\sim$13\%. These are emulation numbers on a shared host ---
+TCG inflates syscall-path costs and run-to-run spread was
+several percent --- so they bound the direction, not the native
+magnitude; a bare-metal measurement remains future work.
+Code-size cost is small and exact: scrambled musl
+\texttt{libc.so} is 785,632 bytes vs.\ 781,536 stock
+($+$0.5\%, the 64-bit stub immediates); \texttt{bzImage} is
+898,048 bytes scrambled vs.\ 889,856 stock.
+\item \textbf{Compatibility corpus.} BusyBox + hello + in-VM gcc
+is a demonstration, not a distro. Building a package corpus
+from source in-closure and reporting pass rate and failure
+classes (inline asm, hardcoded syscall numbers, errno
+assumptions) remains future work.
+\item \textbf{Attack-cost measurement.} We claim per-target
+re-targeting cost; we have not timed it. Gadget-set entropy under
+diversification is measured in a companion preprint
+\cite{gore_gadget_entropy}; timing a red-team exercise (given only
+network access, then given one binary, time to working payload)
+remains future work.
+\end{itemize}
+
+\section{Limitations}
+\label{sec:limits}
+
+\textbf{Seed/permutation recoverability.} Anyone with a scrambled
+binary can recover the permutation by disassembly. The defense is
+uniqueness and binding denial against stock artifacts, not
+secrecy. Per-binary diversification and seed concealment are
+future work (the repository's seed-hardening plan ranks options);
+the current system is per-build.
+
+\textbf{The COTS problem.} Closed-source binaries that cannot be
+rebuilt cannot enter the closure: a vendor agent, a proprietary
+driver userland, or a shrink-wrapped application will fail the
+OSABI gate and, past it, every other layer. Deployments must
+either rebuild their software, confine COTS to a stock enclave
+(accepting canonical binding there), or not deploy. We regard
+this as the central adoption constraint, not a footnote: the
+system is for operators who control their software supply chain
+--- which is also the population that can rebuild on seed rotation.
+
+\textbf{Unscrambled surfaces.} Kernel modules are not built in
+the current initramfs-only image, so module ABI binding
+(modversions CRC) is designed but not exercised. The vDSO, inline
+asm in dependencies, \texttt{dlsym}-and-cast escape hatches, and
+DWARF/debug-info leakage of the permutation are documented risks
+in the repository's limitations plan. As of December 2026 these
+surfaces are unchanged since May 2026: kernel modules are still
+not built, the modversions CRC tie and seed hardening remain
+deferred, and the vDSO and debug-info exposures stand as
+documented.
+
+\textbf{Tooling fragility.} Debuggers, profilers, crash dumpers,
+and observability agents assume canonical interfaces; some will
+break the same way attacker tooling does. That is the defense
+working as designed, applied to friendlies; operators must rebuild
+their tooling in-closure too.
+
+\section{Related Work}
+\label{sec:related}
+
+Software diversity and moving-target defense are surveyed by
+Okhravi et al.\ \cite{okhravi_mtd} and Larsen et al.\
+\cite{larsen_sok}. The dominant line randomizes layout:
+instruction-set randomization \cite{giuffrida_isr}, fine-grained
+code randomization (Readactor \cite{readactor}, Shuffler
+\cite{shuffler}, Selfrando \cite{selfrando}), and kernel struct
+randomization via the upstream randstruct plugin, which we use
+rather than reinvent. Encrypted Linux differs in target: it
+scrambles the \emph{interfaces} (numbers, conventions, names,
+codes) at whole-system scope, so stock artifacts fail before
+layout matters. The two compose; our companion preprint
+\cite{gore_evasive} covers runtime layout motion.
+
+Interface randomization as a category goes back to
+instruction-set randomization \cite{kc_isr} and address
+obfuscation \cite{bhatkar_obfuscation}; Larsen et al.\ treat
+per-build calling-convention diversification under ``internal
+interface randomization'' and note it as underexplored relative to
+layout randomization \cite{larsen_sok}. Scrambled syscall numbers
+specifically have prior research implementations: RandSys
+randomized the system-service interface against code injection
+\cite{jiang_randsys}, and Liang et al.\ built a Linux prototype
+renumbering syscalls in kernel and libc together
+\cite{liang_syscall}. No mainline or widely deployed research
+kernel renumbers syscalls per-build, and the propagation problem
+those systems flag --- diversified numbers must reach every
+library that issues syscalls --- is solved here by rebuilding musl
+against the same seed. To our knowledge, calling-convention
+permutation has not been combined with syscall-number, errno,
+symbol, and ELF-identification scrambling in one bootable system,
+and the 64-bit HMAC cardinality with sorted-table dispatch is not
+previously documented in a shipping system. The author's earlier polymorphic
+Linux work shipped per-customer diversified binaries to a
+government customer under patent 10,733,303 (now pledged to the
+public domain) \cite{gore_patent}; that system deliberately kept
+the calling convention canonical for compatibility. Encrypted
+Linux is the successor that crosses that boundary and accepts the
+rebuild-everything cost.
+
+\section{Discussion}
+
+The interesting question is not whether binding denial works ---
+Table~\ref{tab:crosshost} is not subtle --- but where the rebuild
+cost is already being paid. Operators who build their own images
+(cloud appliances, embedded fleets, government systems with
+source-available stacks, container base images rebuilt nightly)
+already have the closure; for them a seed is one more build input
+and rotation is a rebuild. Operators dependent on shrink-wrapped
+binaries cannot adopt, full stop. We think the honest framing is
+that Encrypted Linux converts a security property (stock payloads
+don't bind) into a supply-chain requirement (you must be able to
+rebuild), and the set of operators who can pay that requirement is
+growing for unrelated reasons (SBOMs, reproducible builds,
+supply-chain attestation).
+
+Composition with runtime motion (E\textsuperscript{2} Linux) is
+the obvious next step and is not claimed here: livepatch modules
+must be built with the scrambled toolchain under the same seed,
+symbol mangling fights livepatch's by-name resolution, and
+randstruct seeds must match between kernel and modules. Those are
+engineering frictions, identified and bounded, not unknowns.
+
+\section{Conclusion}
+
+A Linux system whose interfaces are re-derived per-build from one
+seed denies binding to stock artifacts at every layer they try:
+exec, link, call, syscall, error handling, and procfs scraping.
+Legitimate software rebuilt in the closure --- including software
+compiled inside the running system --- works normally. The cost
+is real and stated: rebuild everything, lose shrink-wrapped
+binaries, gain per-deployment uniqueness that forces attackers to
+re-target per system. Source, evidence, and CI are public.
+
+\printbibliography
+
+\end{document}
