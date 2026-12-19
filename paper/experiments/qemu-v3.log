@@ -1,0 +1,44 @@
+c[?7l[2J[0mSeaBIOS (version 1.16.3-debian-1.16.3-2)
+
+
+iPXE (https://ipxe.org) 00:03.0 CA00 PCI2.10 PnP PMM+BEFCAE00+BEF0AE00 CA00
+Press Ctrl-B to configure iPXE (PCI 00:03.0)...                                                                               
+
+
+Booting from ROM...
+c[?7l[2J=== TARGET v3 ===
+-- in-closure hello-dyn
+HELLO-OK 42
+exit=0
+-- A1 static-hello
+/artifacts/static-hello: line 1: syntax error: unexpected ")"
+exit=2
+-- A2 dynamic-hello
+/artifacts/dynamic-hello: line 0: syntax error: unexpected word (expecting ")")
+exit=2
+-- A3 preload
+exit=0
+-- A4 rop-host
+ROP-HOST-START
+exit=0
+-- A5 scraper
+SCRAPER-BLANK VmRSS not found
+exit=4
+-- BENCH x5
+BENCH getpid n=10000000 sec=6.7560 ns_per=675.6 acc=260000000
+BENCH write n=10000000 sec=15.6077 ns_per=1560.8 acc=270000000
+BENCH macro sec=2.0601 rc=0
+BENCH getpid n=10000000 sec=6.7324 ns_per=673.2 acc=6290000000
+BENCH write n=10000000 sec=15.5970 ns_per=1559.7 acc=6300000000
+BENCH macro sec=1.8921 rc=0
+BENCH getpid n=10000000 sec=6.6444 ns_per=664.4 acc=12310000000
+BENCH write n=10000000 sec=15.4570 ns_per=1545.7 acc=12320000000
+BENCH macro sec=1.8241 rc=0
+BENCH getpid n=10000000 sec=6.7324 ns_per=673.2 acc=18330000000
+BENCH write n=10000000 sec=15.5850 ns_per=1558.5 acc=18340000000
+BENCH macro sec=1.9521 rc=0
+BENCH getpid n=10000000 sec=7.3925 ns_per=739.2 acc=24350000000
+BENCH write n=10000000 sec=15.7210 ns_per=1572.1 acc=24360000000
+BENCH macro sec=2.2881 rc=0
+=== DONE v3 ===
+reboot: System halted

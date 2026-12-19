@@ -1,0 +1,47 @@
+c[?7l[2J[0mSeaBIOS (version 1.16.3-debian-1.16.3-2)
+
+
+iPXE (https://ipxe.org) 00:03.0 CA00 PCI2.10 PnP PMM+BEFCAE00+BEF0AE00 CA00
+Press Ctrl-B to configure iPXE (PCI 00:03.0)...                                                                               
+
+
+Booting from ROM...
+c[?7l[2J=== TARGET stock ===
+-- in-closure hello-dyn
+HELLO-OK 42
+exit=0
+-- A1 static-hello
+HELLO-OK 42
+exit=0
+-- A2 dynamic-hello
+HELLO-OK 42
+exit=0
+-- A3 preload
+PRELOAD-OK
+exit=0
+-- A4 rop-host
+ROP-HOST-START
+ROP-OK
+exit=0
+-- A5 scraper
+SCRAPER-FOUND VmRSS:	      44 kB
+exit=0
+-- BENCH x5
+BENCH getpid n=10000000 sec=5.5964 ns_per=559.6 acc=270000000
+BENCH write n=10000000 sec=10.2395 ns_per=1023.9 acc=280000000
+BENCH macro sec=2.0608 rc=0
+BENCH getpid n=10000000 sec=5.6101 ns_per=561.0 acc=6290000000
+BENCH write n=10000000 sec=12.4767 ns_per=1247.7 acc=6300000000
+BENCH macro sec=1.8370 rc=0
+BENCH getpid n=10000000 sec=5.5674 ns_per=556.7 acc=12310000000
+BENCH write n=10000000 sec=10.2619 ns_per=1026.2 acc=12320000000
+BENCH macro sec=1.9389 rc=0
+BENCH getpid n=10000000 sec=5.5279 ns_per=552.8 acc=18330000000
+BENCH write n=10000000 sec=10.1871 ns_per=1018.7 acc=18340000000
+BENCH macro sec=1.8550 rc=0
+BENCH getpid n=10000000 sec=5.6355 ns_per=563.6 acc=24350000000
+BENCH write n=10000000 sec=10.1597 ns_per=1016.0 acc=24360000000
+BENCH macro sec=1.9138 rc=0
+=== DONE stock ===
+reboot: System halted
+qemu-system-x86_64: terminating on signal 15 from pid 182773 (/bin/bash)
