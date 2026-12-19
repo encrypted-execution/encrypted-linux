@@ -232,6 +232,35 @@ seed under build-farm controls; where the image is already
 replaced wholesale, forgetting the seed removes the store
 entirely.
 
+Nor need one system use one seed for every layer. The single
+master seed above is, again, a convenience of the demonstration
+implementation --- it makes a coherent build one input to manage.
+Nothing in the design requires the syscall-number permutation,
+the calling-convention permutation, symbol mangling, errno
+permutation, ELF stamp, procfs schema, and struct layout to
+share a secret: each layer can be seeded independently, and
+where a layer contains orthogonal axes --- axes whose
+permutations neither determine nor constrain one another, such
+as keyword, operator, and symbol scrambling in an interpreted
+layer (Section~\ref{sec:interpreted}) --- those axes can carry
+different seeds again. The labeled derivations already separate
+layers computationally, so recovering one layer's permutation
+does not by itself reveal another's; independent seeds remove
+the remaining coupling, the single stored secret whose compromise
+would regenerate every layer at once. The seed space an attacker
+must search or steal then multiplies across layers and axes
+rather than being one 256-bit value, and rotation can be
+partial: re-seed one layer, rebuild its closure, and leave the
+rest of the system untouched. This composes with transient
+seeds --- each layer's or axis's seed can independently be
+retained under build-farm controls or generated, used for one
+image, and forgotten --- at the obvious operational price that
+more seeds are more build inputs to generate, distribute to the
+build, and (where retained) protect. We have not needed that
+price in the demonstration system; deployments that fear a
+single build-farm secret more than they fear build complexity
+can pay it.
+
 \subsection{The scrambling stack}
 
 Table~\ref{tab:stack} lists the nine layers. Three design choices
@@ -584,6 +613,34 @@ high-value installations whose operators already build or vet
 their own images and where mass-exploitation tooling, not a
 bespoke per-site implant, is the volume threat. A per-site seed
 means tooling tuned to one post does not transfer to the next.
+The same logic scales up to digital sovereignty. Nation-states
+running the same source code as everyone else --- or, more
+pointedly, running a foreign vendor's closed-source operating
+system --- reasonably worry about backdoors: code they did not
+write, cannot fully audit, and must nonetheless trust with state
+secrets. Per-nation seeds (France's build is not Italy's is not
+Norway's), per-department seeds (a defense department, a tax
+authority, and a justice department need not share an ABI even
+inside one government), and per-datacenter seeds make any
+payload --- backdoor trigger, implant, or stock exploit ---
+non-portable across those boundaries: whatever binds in one
+sovereign build binds in no other. Stated accurately, scrambling
+does not remove a backdoor from source or binary, and code
+inside the closure that is malicious stays malicious
+(Section~\ref{sec:signing}); what it denies is portability. A
+backdoor whose payload must speak the target's scrambled ABI
+has to be built per target, by someone holding that target's
+seed or artifacts, which converts a silent, fleet-wide,
+pre-positioned capability into a per-target act that needs
+access to each sovereign build --- and a vendor who must
+produce a distinct scrambled build per customer cannot quietly
+ship the identical artifact to all of them. Nation-states are
+also uniquely positioned to obtain this: unlike individual
+buyers, they can demand per-nation scrambled builds from
+closed-source OS vendors as a condition of procurement, without
+needing the vendor's source. The vendor keeps its code; the
+state keeps an ABI no other customer's payload --- and no
+other state's --- can bind to.
 \item \textbf{Field-deployed military devices} --- drones,
 aircraft subsystems, unattended sensors. The software set is
 closed and rebuilt by the operator; the adversary's cheapest path
