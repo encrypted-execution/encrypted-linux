@@ -25,7 +25,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ARG LINUX_VERSION=6.6.30
 ARG LINUX_URL=https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${LINUX_VERSION}.tar.xz
 WORKDIR /opt
-RUN wget -q "${LINUX_URL}" -O linux.tar.xz && \
+# These sources come from single upstream mirrors (musl.libc.org / busybox.net
+# in particular are flaky from CI). Retry on transient network failures so the
+# build does not fail on a dropped connection (wget exit 4).
+ARG WGET_RETRY="--tries=5 --retry-connrefused --waitretry=10 --timeout=30"
+RUN wget -q ${WGET_RETRY} "${LINUX_URL}" -O linux.tar.xz && \
     tar -xJf linux.tar.xz && \
     mv linux-${LINUX_VERSION} linux && \
     rm linux.tar.xz
@@ -33,7 +37,7 @@ RUN wget -q "${LINUX_URL}" -O linux.tar.xz && \
 # Stage musl source.
 ARG MUSL_VERSION=1.2.5
 ARG MUSL_URL=https://musl.libc.org/releases/musl-${MUSL_VERSION}.tar.gz
-RUN wget -q "${MUSL_URL}" -O musl.tar.gz && \
+RUN wget -q ${WGET_RETRY} "${MUSL_URL}" -O musl.tar.gz && \
     tar -xzf musl.tar.gz && \
     mv musl-${MUSL_VERSION} musl && \
     rm musl.tar.gz
@@ -41,7 +45,7 @@ RUN wget -q "${MUSL_URL}" -O musl.tar.gz && \
 # Stage BusyBox source.
 ARG BUSYBOX_VERSION=1.36.1
 ARG BUSYBOX_URL=https://busybox.net/downloads/busybox-${BUSYBOX_VERSION}.tar.bz2
-RUN wget -q "${BUSYBOX_URL}" -O busybox.tar.bz2 && \
+RUN wget -q ${WGET_RETRY} "${BUSYBOX_URL}" -O busybox.tar.bz2 && \
     tar -xjf busybox.tar.bz2 && \
     mv busybox-${BUSYBOX_VERSION} busybox && \
     rm busybox.tar.bz2

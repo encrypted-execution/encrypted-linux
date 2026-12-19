@@ -29,7 +29,7 @@ ARG GCC_VERSION=14.2.0
 ARG GCC_URL=https://ftp.gnu.org/gnu/gcc/gcc-${GCC_VERSION}/gcc-${GCC_VERSION}.tar.xz
 ARG GCC_SHA256=a7b39bc69cbf9e25826c5a60ab26477001f7c08d85cec04bc0e29cabed6f3cc9
 WORKDIR /opt
-RUN wget -q "${GCC_URL}" -O gcc.tar.xz && \
+RUN wget -q --tries=5 --retry-connrefused --waitretry=10 --timeout=30 "${GCC_URL}" -O gcc.tar.xz && \
     echo "${GCC_SHA256}  gcc.tar.xz" | sha256sum -c - && \
     tar -xJf gcc.tar.xz && \
     mv gcc-${GCC_VERSION} gcc-14 && \
