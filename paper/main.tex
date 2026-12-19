@@ -697,6 +697,58 @@ rebuild-everything supply chain (Section~\ref{sec:limits}) --- and
 which cost is worth paying depends on which failure mode the
 operator fears.
 
+\subsection{Beyond binary bindings: interpreted layers}
+\label{sec:interpreted}
+
+Encrypted Linux denies binding at the binary ABI. The same
+construction applies one layer up, where the ``ABI'' is a
+language's vocabulary: rename the keywords a runtime's lexer
+accepts, transform the in-closure source to match, and stock
+source text --- an injected snippet, an \texttt{eval}'d payload, a
+dropped webshell --- no longer parses, for the same reason a stock
+binary no longer binds. Our reference implementation of this
+layer is Encrypted Execution PHP \cite{ee_php}: a token-aware
+source transformer rewrites PHP keywords (and, in the test
+dictionary, statement punctuation) to per-build names, paired with
+a PHP 8.5 container image whose lexer accepts the scrambled
+vocabulary, published as a GHCR image; Encrypted WordPress
+\cite{ee_wordpress} packages WordPress on that image. We verified
+the transformer directly (December 2026): scrambled output is
+rejected by stock PHP with a parse error at the first scrambled
+keyword, while the unscrambled source runs. Two honest limits.
+First, only \emph{vocabulary} (keyword) scrambling is shipped:
+lexer-level symbol scrambling was analyzed and found infeasible
+in PHP, whose grammar hard-codes brackets, multi-character
+operators, and string interpolation, so syntax-level rewriting
+remains design space, not demonstrated mechanism. Second, the
+WordPress packaging is not yet a working deployment: the base
+image lacks extensions WordPress requires (mysqli, gd, intl,
+bcmath, exif, zip, imagick), a documented, unapplied fix, so we
+claim the PHP layer as demonstrated and WordPress-on-top as
+packaged-but-blocked, not as a running system.
+
+The argument for generality is structural, and we state it as
+argument, not measurement. An interpreter is a binding surface
+exactly as an ABI is: a lexer vocabulary, a symbol table, a
+calling convention for builtins. Nothing in the construction is
+PHP-specific --- the same per-build vocabulary renaming applies
+to a shell (\texttt{sh}, \texttt{zsh}, \texttt{bash}), so that an
+internally consistent system is also complicated to exploit
+\emph{through} its shell: stock shellcode text, copy-pasted
+one-liners, and injected command strings assume canonical
+keywords and builtins that the target does not expose. Likewise
+for intermediate representations: a JVM or .NET runtime binds
+bytecode against class, method, and field names and opcode
+encodings, all of which are renamable inside a closure in the
+same way. We take the PHP implementation as sufficient evidence
+that the interpreted case is the same problem as the binary case
+--- a matched pair of transformed program and transformed
+runtime, with stock artifacts failing at the binding surface ---
+while noting that each runtime's grammar coupling (as PHP's
+symbol analysis showed) decides how much of the vocabulary,
+syntax, and symbol surface can actually be moved, and that
+per-runtime demonstrations remain future work.
+
 \section{Related Work}
 \label{sec:related}
 
