@@ -100,6 +100,25 @@ the attacker pays a per-target reverse-engineering and re-targeting
 cost, and any artifact they build for one deployment is useless
 against the next.
 
+We call the general approach \emph{Encrypted Execution}, and the
+name is chosen by analogy with homomorphic encryption
+\cite{gentry_fhe}. Homomorphic encryption acts on encrypted data
+without first decrypting it; Encrypted Execution executes
+``encrypted'' executables without first translating them back to a
+canonical form --- the runtime (kernel, libc, toolchain) is
+transformed to match the program, rather than the program being
+decrypted to match a stock runtime. The analogy is one of intent,
+not of cryptographic strength, and we state the difference plainly:
+homomorphic encryption offers a confidentiality guarantee against
+the party performing the computation, whereas here the permutation
+--- and, in the current system, effectively the seed --- is
+recoverable from any scrambled binary on disk
+(Sections~\ref{sec:threat} and \ref{sec:limits}). Nothing in this
+paper should be read as claiming cryptographic equivalence. What
+the two share is the refusal to materialize the canonical form at
+the point of use: no plaintext data in one case, no canonical ABI
+in the other.
+
 This is the build-time half of a two-part design. The runtime half
 --- continuous in-kernel code re-randomization with honey-trap
 tripwires on superseded code --- is described in a companion
@@ -496,6 +515,92 @@ and observability agents assume canonical interfaces; some will
 break the same way attacker tooling does. That is the defense
 working as designed, applied to friendlies; operators must rebuild
 their tooling in-closure too.
+
+\section{Use Cases and the RANDSTRUCT Precedent}
+\label{sec:usecases}
+
+The deployment logic is not new; it is the logic the kernel
+already accepted for one layer of this stack. Structure-layout
+randomization (\texttt{RANDSTRUCT}) originated in grsecurity/PaX
+(Brad Spengler and the PaX Team); Kees Cook ported and upstreamed
+it in 2017 \cite{cook_randstruct}. His cover letter states the
+deployment condition exactly: the plugin ``is most useful for
+`in-house' kernel builds where the neither the randomization seed
+nor other build artifacts are made available to an attacker''
+[sic], and ``[w]hile less
+useful for distribution kernels (where the randomization seed must
+be exposed for third party kernel module builds), it still has
+some value there since now all kernel builds would need to be
+tracked by an attacker'' \cite{cook_randstruct}. Two facts in that
+rationale generalize. First, per-build randomization is worth most
+where the build is private: the seed and artifacts stay with the
+operator, so the attacker cannot precompute against the target.
+Second, even where the seed is exposed, uniqueness retains value
+because it destroys the attacker's one-artifact-everywhere
+economics --- every build must be tracked and re-targeted
+individually. (We make no claim here about any specific vendor's
+internal deployment of \texttt{RANDSTRUCT}; the argument needs
+only the private-build condition Cook states.)
+
+Encrypted Linux extends that logic from kernel struct layout to
+the whole userspace-visible ABI --- syscall numbers, calling
+convention, symbol names, errno values, ELF identification,
+procfs schema --- under the same condition and with the same
+caveat. The fit is therefore determined by two questions: does the
+operator control the software supply chain well enough to rebuild
+in-closure (Section~\ref{sec:limits}), and is the build private
+enough that a stock payload, rather than a per-target one, is the
+realistic threat? Where both answers are yes, the natural
+deployments are fixed-function and fleet systems:
+
+\begin{itemize}[leftmargin=*]
+\item \textbf{Point-of-sale terminals and ATMs.} Single-purpose,
+operator-controlled images, rebuilt centrally and pushed to a
+fleet; commodity malware and skimmer payloads are built once
+against stock Linux and would fail to bind. Per-store or
+per-machine seeds bound the value of reverse-engineering any one
+captured unit.
+\item \textbf{Embassies and other sovereign sites.} Small,
+high-value installations whose operators already build or vet
+their own images and where mass-exploitation tooling, not a
+bespoke per-site implant, is the volume threat. A per-site seed
+means tooling tuned to one post does not transfer to the next.
+\item \textbf{Field-deployed military devices} --- drones,
+aircraft subsystems, unattended sensors. The software set is
+closed and rebuilt by the operator; the adversary's cheapest path
+is a stock payload delivered over a link or removable media. The
+honest caveat is capture: a recovered device yields its
+permutation (Section~\ref{sec:limits}), so seeds must be
+per-device or per-unit, never fleet-wide, for capture to cost the
+attacker a fresh re-targeting effort each time.
+\item \textbf{Private datacenter builds.} Operators who already
+build their own kernel and base images --- the private-build,
+datacenter-style deployment Cook's rationale points at --- can add
+a seed as one more build input and rotate it on rebuild. This is
+the setting where the distribution-kernel caveat disappears
+entirely: no third-party modules, no exposed seed, and a payload
+that binds on one tenant's or one generation's image binds nowhere
+else.
+\end{itemize}
+
+\textbf{The quantum angle, stated carefully.} In a world where
+attackers also field quantum computers, per-machine seeding has a
+structural property worth naming without overselling. There is no
+harvest-now-decrypt-later structure here: no recorded ciphertext
+whose value unlocks retroactively when a quantum machine arrives,
+because there is no confidentiality claim to unlock. What an
+attacker faces is a per-target search problem repeated across
+thousands of individually seeded machines, and quantum search
+\cite{grover} does not collapse that repetition --- at most, if
+the 256-bit seed itself were the search target, Grover's algorithm
+would halve the exponent, to roughly $2^{128}$ work \emph{per
+machine}, with no amortization across differently seeded targets.
+We do not claim cryptographic quantum resistance: the permutation
+is observable in the artifacts anyway, so seed search is not the
+attacker's cheapest path, classically or quantumly. The claim is
+only about cost structure --- uniqueness forces per-target work,
+and neither classical nor quantum computation restores the
+one-artifact-everywhere economics that stock payloads depend on.
 
 \section{Related Work}
 \label{sec:related}
