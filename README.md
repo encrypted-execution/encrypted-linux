@@ -51,26 +51,68 @@ Jubjub098:   1312 kB                                       # was VmSize
 Zibble023:    516 kB                                       # was VmRSS
 ```
 
-Then prove the headline claim yourself — build two ordinary programs
-with **stock** Alpine gcc (one static, one dynamically linked against
-musl), inject them into the image, boot, and check they are refused:
+Then prove it yourself. `scripts/test-closure.sh` runs two tests, each
+with a control that shows it can fail:
+
+- **Success test** — an in-closure selftest built with this build's
+  scrambled musl does a file write/read round trip, `stat`, `errno`,
+  `mmap`, `fork`/`wait` and a pipe; every output line is checked, plus a
+  checksum computed independently on the host.
+- **Negative test** — programs built with **stock** Alpine gcc (dynamic,
+  static, and a libc-free raw-syscall "shellcode" payload) must not run.
+  On v3 the static and raw payloads are also re-stamped with the
+  target's OSABI byte, as an attacker who read it off disk would; they
+  must still fail on syscall numbers alone.
+- **Control** — the same binaries and test block on a **vanilla** Alpine
+  6.6 kernel: every outsider must run, and the selftest must not pass.
 
 ```
-$ bash scripts/test-outsider-rejection.sh build/v3/bzImage \
-      build/v3/rootfs.cpio.gz "hello from encrypted-linux V3"
-[outsider] /bin/outsider-dyn:
+$ bash scripts/test-closure.sh --kernel build/v3/bzImage \
+      --initrd build/v3/rootfs.cpio.gz --sysroot build/v3/sysroot \
+      --stamp --marker "hello from encrypted-linux V3"
+== booting SCRAMBLED target build/v3/bzImage
+[closure] selftest:
+selftest file-roundtrip: ok
+selftest stat-size: ok
+selftest errno-ENOENT: ok
+selftest mmap: ok
+selftest fork-wait: ok
+selftest pipe: ok
+selftest fnv1a=fabcf9c3
+SELFTEST PASS 6/6
+  -> selftest exit 0
+[closure] outsider-dyn:
 timeout: can't execute '/bin/outsider-dyn': Exec format error
-  -> exit 126
-[outsider] /bin/outsider-static:
+[closure] outsider-static:
 timeout: can't execute '/bin/outsider-static': Exec format error
-  -> exit 126
-PASS: in-closure binary ran; both stock-gcc outsiders were refused.
+[closure] outsider-raw:
+timeout: can't execute '/bin/outsider-raw': Exec format error
+[closure] outsider-static-stamped:
+Segmentation fault
+[closure] outsider-raw-stamped:
+Terminated                                  # ENOSYS forever, killed at 10 s
+== scrambled target: success test PASS, negative test PASS
+== booting VANILLA control
+[closure] selftest:
+Segmentation fault
+[closure] outsider-dyn:
+OUTSIDER RAN: dyn
+[closure] outsider-static:
+OUTSIDER RAN: static
+[closure] outsider-raw:
+OUTSIDER RAN: raw
+[closure] outsider-static-stamped:
+OUTSIDER RAN: static
+[closure] outsider-raw-stamped:
+OUTSIDER RAN: raw
+== vanilla control: outsiders all ran, selftest did not pass (both tests can fail)
+RESULT: PASS
 ```
 
-CI (`v3-image` job) runs exactly this on every push and asserts each
-defense is in effect: stamped hello runs, the unstamped stock hello is
-refused, ENOENT is not 2, `/proc` field names are renamed, and both
-stock-gcc outsiders fail to execute.
+CI (`v3-image` job, on every push and PR) runs exactly this, after
+asserting the image's own demo: the stamped hello runs, the unstamped
+stock hello is refused, ENOENT is not 2, and the `/proc` field names are
+renamed. The `overkill-image` job runs the same closure tests against v2.
 
 ## The v2 "overkill + in-VM gcc" image — weaker, read this first
 
@@ -81,19 +123,23 @@ ordinary dynamically-linked musl program (e.g. one built on stock
 Alpine) runs on it**, because it picks up scrambled syscall numbers
 from the scrambled loader — that is exactly how the bundled Alpine gcc
 runs. Only static binaries with canonical syscall numbers are stopped.
-`scripts/test-outsider-rejection.sh` FAILS against this image, and
-that is the honest result:
+`scripts/test-closure.sh` FAILS against this image, and that is the
+honest result:
 
 ```
-$ bash scripts/test-outsider-rejection.sh build/overkill/bzImage \
-      build/overkill/rootfs-gcc.cpio.gz "hello from encrypted-linux OVERKILL"
-[outsider] /bin/outsider-dyn:
-OUTSIDER RAN: stock-gcc binary executed on the target
-  -> exit 0
-[outsider] /bin/outsider-static:
+$ bash scripts/test-closure.sh --kernel build/overkill/bzImage \
+      --initrd build/overkill/rootfs-gcc.cpio.gz --sysroot build/overkill/sysroot
+[closure] selftest:
+SELFTEST PASS 6/6
+[closure] outsider-dyn:
+OUTSIDER RAN: dyn
+  -> outsider-dyn exit 0
+[closure] outsider-static:
 Segmentation fault
-  -> exit 139
-FAIL: a binary built OUTSIDE the closure executed on the target
+[closure] outsider-raw:
+Terminated
+FAIL: target: outsider-dyn (built outside the closure) EXECUTED
+RESULT: FAIL
 ```
 
 Use it to explore the toolchain, not as evidence of the defense. Build
@@ -192,8 +238,8 @@ timeout 180 qemu-system-x86_64 -m 4G \
     -nographic -no-reboot -accel tcg
 
 # See for yourself that this image accepts stock dynamic musl binaries:
-bash scripts/test-outsider-rejection.sh build/overkill/bzImage \
-    build/overkill/rootfs-gcc.cpio.gz "hello from encrypted-linux OVERKILL"   # FAILS on v2
+bash scripts/test-closure.sh --kernel build/overkill/bzImage \
+    --initrd build/overkill/rootfs-gcc.cpio.gz --sysroot build/overkill/sysroot   # FAILS on v2
 ```
 
 The target is x86_64 only. On arm64 hosts (M-series Macs) the builds run
