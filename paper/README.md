@@ -3,15 +3,16 @@
 *Encrypted Linux: Per-Build ABI Scrambling as a Binding-Denial
 Mechanism* — Archishmat Gore, Encrypted Execution, December 2026.
 
-Status: preprint packet ready; not yet uploaded to Zenodo.
-The author publishes it himself; DOI to be added here once live.
-License for the paper: CC BY 4.0 (author's established choice).
+Status: Published Dec 19, 2026 on Zenodo,
+DOI [10.5281/zenodo.25435266](https://doi.org/10.5281/zenodo.25435266)
+(v1; v2 planned with bare-metal A/B benchmarks).
+License for the paper: CC BY 4.0.
 Companion preprints: Evasive Linux,
 DOI 10.5281/zenodo.25402889; gadget entropy (EnVisen),
 DOI 10.5281/zenodo.25428398.
 
 Contents:
-- `main.tex`, `refs.bib` — paper source (7 pp.)
+- `main.tex`, `refs.bib` — paper source (11 pp.)
 - `experiments/` — December 2026 bind-failure matrix and
   overhead runs: artifact sources (`hello.c`, `shim.c`, `rop.c`,
   `scraper.c`, `bench.c`) and raw QEMU logs for the stock,
