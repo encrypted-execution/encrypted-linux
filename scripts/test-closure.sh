@@ -158,8 +158,10 @@ docker run --rm --platform linux/amd64 -v "${REPO_ROOT}/${W}":/w alpine:3.20 sh 
     cp /lib/ld-musl-x86_64.so.1 /w/ld-musl-stock'
 
 echo "== building in-closure selftest with ${SYSROOT}/usr/bin/musl-gcc"
-docker run --rm --platform linux/amd64 --user root -v "${REPO_ROOT}":/work -w /work \
-    "${IMAGE_BUILD_TAG}" \
+# Run as the invoking user so the host can OSABI-stamp the result in place
+# (on Linux CI a root-owned output is not writable by the runner).
+docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" \
+    -v "${REPO_ROOT}":/work -w /work "${IMAGE_BUILD_TAG}" \
     "/work/${SYSROOT}/usr/bin/musl-gcc" -static -O2 "/work/${W}/selftest.c" -o "/work/${W}/bin/selftest"
 
 OUTSIDERS="outsider-dyn outsider-static outsider-raw"
