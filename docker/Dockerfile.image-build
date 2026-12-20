@@ -37,7 +37,16 @@ RUN wget -q ${WGET_RETRY} "${LINUX_URL}" -O linux.tar.xz && \
 # Stage musl source.
 ARG MUSL_VERSION=1.2.5
 ARG MUSL_URL=https://musl.libc.org/releases/musl-${MUSL_VERSION}.tar.gz
-RUN wget -q ${WGET_RETRY} "${MUSL_URL}" -O musl.tar.gz && \
+# musl.libc.org has been seen refusing/timing out for extended periods;
+# fall back to the www. host and Alpine's distfiles mirror, and pin the
+# tarball by sha256 so a mirror can't substitute different source.
+ARG MUSL_MIRRORS="https://www.musl-libc.org/releases/musl-${MUSL_VERSION}.tar.gz https://distfiles.alpinelinux.org/distfiles/v3.20/musl-${MUSL_VERSION}.tar.gz"
+ARG MUSL_SHA256=a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4
+RUN for u in "${MUSL_URL}" ${MUSL_MIRRORS}; do \
+        wget -q --tries=2 --timeout=30 "$u" -O musl.tar.gz && break; \
+        echo "musl download failed from $u, trying next mirror"; rm -f musl.tar.gz; \
+    done && \
+    echo "${MUSL_SHA256}  musl.tar.gz" | sha256sum -c - && \
     tar -xzf musl.tar.gz && \
     mv musl-${MUSL_VERSION} musl && \
     rm musl.tar.gz

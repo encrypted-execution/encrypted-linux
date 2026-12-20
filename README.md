@@ -4,55 +4,28 @@
 [![Overkill build](https://github.com/encrypted-execution/encrypted-linux/actions/workflows/overkill.yml/badge.svg)](https://github.com/encrypted-execution/encrypted-linux/actions/workflows/overkill.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-A bootable Linux distribution where the kernel, libc, and compiler
-toolchain are all scrambled per-build by a single master seed. Programs
-built outside the closure cannot execute on the target.
+A bootable x86_64 Linux where the kernel's syscall numbers, struct
+layouts, errno values, `/proc` schema and ELF exec gate are all derived
+per-build from a single master seed. On the **v3** image, programs
+built outside the closure are refused by the kernel before they run.
 
 Instantiation of the [Encrypted Execution](https://www.encrypted-execution.com)
 thesis (Gore 2025) at the `<compiler-codegen-backend, ISA>` layer — the
 extreme case the paper itself names (whitepaper p. 10, item 4).
 
-## Status: shipping
+## Start here: the v3 image (strongest, CI-verified)
 
-**All defenses in the original spec are operational** and verified
-end-to-end inside a QEMU VM:
-
-```
-$ make demo                                  # 19 unit checks, ~30 sec
-$ bash scripts/run-overkill-demo.sh          # full QEMU boot + cross-host failure
-$ bash scripts/verify-randstruct.sh          # confirm struct-layout randomization
-```
-
-Or boot the full image with a bundled toolchain and try it interactively:
+v3 layers every defense that is wired into a bootable image: 64-bit
+seed-derived syscall numbers, `CONFIG_RANDSTRUCT_FULL`, errno
+permutation, `/proc/[pid]/status` field renames, and a per-build
+`EI_OSABI` gate in `binfmt_elf` that rejects any ELF not stamped by
+this build. Needs Docker and `qemu-system-x86_64` (on macOS use
+`gtimeout` from coreutils in place of `timeout`):
 
 ```
-gtimeout 120 qemu-system-x86_64 -m 4G \
-    -kernel build/overkill/bzImage \
-    -initrd build/overkill/rootfs-gcc.cpio.gz \
-    -append "console=ttyS0 panic=5 loglevel=3 el_demo=auto" \
-    -nographic -no-reboot -accel tcg
-```
-
-Expected output:
-
-```
-hello from encrypted-linux OVERKILL (64-bit syscalls)!
-  -> exit 0
-compile /src/hello.c inside VM:
-  $ gcc /src/hello.c -o /tmp/myhello
-  compile OK
-compiled INSIDE the encrypted-linux VM!
-  -> exit 0
-```
-
-### v3 additions (research/08 ideas 1, 4, 6)
-
-Three additional MTD defenses are layered on top of the v2 stack and
-verified booting in QEMU:
-
-```
-$ bash scripts/build-v3-image.sh             # ~15 min
-$ gtimeout 90 qemu-system-x86_64 -m 4G \
+$ docker build -t encrypted-linux-image-build -f docker/Dockerfile.image-build .
+$ bash scripts/build-v3-image.sh             # ~11 min on an M-series Mac; ~15 min amd64
+$ timeout 120 qemu-system-x86_64 -m 4G \
       -kernel build/v3/bzImage \
       -initrd build/v3/rootfs.cpio.gz \
       -append "console=ttyS0 panic=5 loglevel=3 el_demo=auto" \
@@ -75,29 +48,136 @@ errno after open(/nonexistent): 88
 [v3] /proc/self/status (renamed fields):
 Raths246:    1312 kB                                       # was VmPeak
 Jubjub098:   1312 kB                                       # was VmSize
-Galumph168:   516 kB                                       # was VmHWM
 Zibble023:    516 kB                                       # was VmRSS
-Fnord178:      24 kB                                       # was VmData
-Chortled161:  132 kB                                       # was VmStk
-Frob213:      932 kB                                       # was VmExe
+```
+
+Then prove it yourself. `scripts/test-closure.sh` runs two tests, each
+with a control that shows it can fail:
+
+- **Success test** — an in-closure selftest built with this build's
+  scrambled musl does a file write/read round trip, `stat`, `errno`,
+  `mmap`, `fork`/`wait` and a pipe; every output line is checked, plus a
+  checksum computed independently on the host.
+- **Negative test** — programs built with **stock** Alpine gcc (dynamic,
+  static, and a libc-free raw-syscall "shellcode" payload) must not run.
+  On v3 the static and raw payloads are also re-stamped with the
+  target's OSABI byte, as an attacker who read it off disk would; they
+  must still fail on syscall numbers alone.
+- **Control** — the same binaries and test block on a **vanilla** Alpine
+  6.6 kernel: every outsider must run, and the selftest must not pass.
+
+```
+$ bash scripts/test-closure.sh --kernel build/v3/bzImage \
+      --initrd build/v3/rootfs.cpio.gz --sysroot build/v3/sysroot \
+      --stamp --marker "hello from encrypted-linux V3"
+== booting SCRAMBLED target build/v3/bzImage
+[closure] selftest:
+selftest file-roundtrip: ok
+selftest stat-size: ok
+selftest errno-ENOENT: ok
+selftest mmap: ok
+selftest fork-wait: ok
+selftest pipe: ok
+selftest fnv1a=fabcf9c3
+SELFTEST PASS 6/6
+  -> selftest exit 0
+[closure] outsider-dyn:
+timeout: can't execute '/bin/outsider-dyn': Exec format error
+[closure] outsider-static:
+timeout: can't execute '/bin/outsider-static': Exec format error
+[closure] outsider-raw:
+timeout: can't execute '/bin/outsider-raw': Exec format error
+[closure] outsider-static-stamped:
+Segmentation fault
+[closure] outsider-raw-stamped:
+Terminated                                  # ENOSYS forever, killed at 10 s
+== scrambled target: success test PASS, negative test PASS
+== booting VANILLA control
+[closure] selftest:
+Segmentation fault
+[closure] outsider-dyn:
+OUTSIDER RAN: dyn
+[closure] outsider-static:
+OUTSIDER RAN: static
+[closure] outsider-raw:
+OUTSIDER RAN: raw
+[closure] outsider-static-stamped:
+OUTSIDER RAN: static
+[closure] outsider-raw-stamped:
+OUTSIDER RAN: raw
+== vanilla control: outsiders all ran, selftest did not pass (both tests can fail)
+RESULT: PASS
+```
+
+CI (`v3-image` job, on every push and PR) runs exactly this, after
+asserting the image's own demo: the stamped hello runs, the unstamped
+stock hello is refused, ENOENT is not 2, and the `/proc` field names are
+renamed. The `overkill-image` job runs the same closure tests against v2.
+
+## The v2 "overkill + in-VM gcc" image — weaker, read this first
+
+The v2 image boots with Alpine's gcc bundled so you can compile inside
+the VM. It does **not** have the v3 exec gate, and it installs the
+scrambled musl as the system dynamic loader. Consequence: **any
+ordinary dynamically-linked musl program (e.g. one built on stock
+Alpine) runs on it**, because it picks up scrambled syscall numbers
+from the scrambled loader — that is exactly how the bundled Alpine gcc
+runs. Only static binaries with canonical syscall numbers are stopped.
+`scripts/test-closure.sh` FAILS against this image, and that is the
+honest result:
+
+```
+$ bash scripts/test-closure.sh --kernel build/overkill/bzImage \
+      --initrd build/overkill/rootfs-gcc.cpio.gz --sysroot build/overkill/sysroot
+[closure] selftest:
+SELFTEST PASS 6/6
+[closure] outsider-dyn:
+OUTSIDER RAN: dyn
+  -> outsider-dyn exit 0
+[closure] outsider-static:
+Segmentation fault
+[closure] outsider-raw:
+Terminated
+FAIL: target: outsider-dyn (built outside the closure) EXECUTED
+RESULT: FAIL
+```
+
+Use it to explore the toolchain, not as evidence of the defense. Build
+steps are under [Quick build](#quick-build-v2--in-vm-gcc). Boot:
+
+```
+timeout 180 qemu-system-x86_64 -m 4G \
+    -kernel build/overkill/bzImage \
+    -initrd build/overkill/rootfs-gcc.cpio.gz \
+    -append "console=ttyS0 panic=5 loglevel=3 el_demo=auto" \
+    -nographic -no-reboot -accel tcg
+```
+
+Unit-level demos (seed derivation, syscall renumbering, symbol
+mangling post-pass and GCC plugin — 31 checks, a few minutes via Docker):
+
+```
+$ make test
 ```
 
 ## The full scrambling stack
 
 Every defense layer is seed-derived from a single `./seed` file via
-distinct HMAC-SHA256 labels. The stack:
+distinct HMAC-SHA256 labels. The **In image** column says where each
+layer is actually applied today (verified by `objdump` of the shipped
+`hello`: canonical `mov %rsp,%rdi` entry, no `__abi_` symbols):
 
-| Layer | What it does | Seed label | Cardinality / mechanism |
-|---|---|---|---|
-| **Kernel syscall dispatch** | Every syscall number is a 64-bit HMAC-derived value. Kernel binary-searches a sorted table to translate to canonical idx, then dispatches via `sys_call_table[]`. | `syscall.numbers` | **2⁶⁴** (1 in ~5×10¹⁶ chance per brute-force attempt) |
-| **Kernel struct layouts** | `CONFIG_RANDSTRUCT_FULL` — Fisher-Yates per struct via the upstream GCC plugin. Different field offsets per build. | `kernel.randstruct` | 256-bit seed, per-struct shuffle |
-| **musl libc syscall numbers** | `bits/syscall.h.in` rewritten with 64-bit `__NR_*ULL` values; 7 hand-patched x86_64 asm files use `movabsq` for 64-bit immediates. | (uses kernel `syscall.numbers`) | matches kernel |
-| **GCC argument-register ABI** | `gcc/config/i386/i386.cc` patched to externalize `x86_64_int_parameter_registers[6]` to a seed-permuted header. First arg moves from `%rdi` to whatever the seed says. | `user.abi` + `x86_64.arg_regs` | 6! = 720 permutations |
-| **Symbol mangling** | Every external C function gets `__abi_<8hex>` suffixed via GCC plugin OR objcopy post-pass. Stock binaries can't link against scrambled libs. | `user.abi` (per symbol) | per-symbol unique |
-| **ELF entry bridge** | musl's `_start` patched: `mov %rsp, %r<X>` where X is the seed's arg0 register. Bridges kernel→userspace canonical handoff to the scrambling-GCC's permuted C ABI. | (uses `user.abi`) | matches GCC |
-| **Errno permutation** (v3) | UAPI `asm-generic/errno{,-base}.h` and musl's `bits/errno.h` replaced with a Fisher-Yates permutation of POSIX errno values. POSIX guarantees names, not numbers. | `kernel.errno` | 133! permutations (`>10²²⁵`) |
-| **ELF EI_OSABI gate** (v3) | Per-build byte (64-255) stamped into byte 7 of every shipping ELF. `binfmt_elf.c` patched to `return -ENOEXEC` if the byte doesn't match. | `elf.osabi` | 192 values |
-| **/proc/[pid]/status field rename** (v3) | `fs/proc/task_mmu.c` literals rewritten: `VmPeak` → `Raths246`, `VmRSS` → `Zibble023`, etc. Fingerprinting/privesc tooling that scrapes `/proc` breaks. | `kernel.proc_schema` | per-field seed-derived |
+| Layer | What it does | Seed label | Cardinality / mechanism | In image |
+|---|---|---|---|---|
+| **Kernel syscall dispatch** | Every syscall number is a 64-bit HMAC-derived value. Kernel binary-searches a sorted table to translate to canonical idx, then dispatches via `sys_call_table[]`. | `syscall.numbers` | **2⁶⁴** (1 in ~5×10¹⁶ chance per brute-force attempt) | v2, v3 |
+| **Kernel struct layouts** | `CONFIG_RANDSTRUCT_FULL` — Fisher-Yates per struct via the upstream GCC plugin. Different field offsets per build. | `kernel.randstruct` | 256-bit seed, per-struct shuffle | v2, v3 |
+| **musl libc syscall numbers** | `bits/syscall.h.in` rewritten with 64-bit `__NR_*ULL` values; 7 hand-patched x86_64 asm files use `movabsq` for 64-bit immediates. | (uses kernel `syscall.numbers`) | matches kernel | v2, v3 |
+| **GCC argument-register ABI** | `gcc/config/i386/i386.cc` patched to externalize `x86_64_int_parameter_registers[6]` to a seed-permuted header. First arg moves from `%rdi` to whatever the seed says. | `user.abi` + `x86_64.arg_regs` | 6! = 720 permutations | unit demo only (`make demo-gcc`) |
+| **Symbol mangling** | Every external C function gets `__abi_<8hex>` suffixed via GCC plugin OR objcopy post-pass. Stock binaries can't link against scrambled libs. | `user.abi` (per symbol) | per-symbol unique | unit demo only (`make demo-mangle`, `demo-plugin`) |
+| **ELF entry bridge** | musl's `_start` patched: `mov %rsp, %r<X>` where X is the seed's arg0 register. Bridges kernel→userspace canonical handoff to the scrambling-GCC's permuted C ABI. | (uses `user.abi`) | matches GCC | not in shipped images |
+| **Errno permutation** (v3) | UAPI `asm-generic/errno{,-base}.h` and musl's `bits/errno.h` replaced with a Fisher-Yates permutation of POSIX errno values. POSIX guarantees names, not numbers. | `kernel.errno` | 133! permutations (`>10²²⁵`) | v3 |
+| **ELF EI_OSABI gate** (v3) | Per-build byte (64-255) stamped into byte 7 of every shipping ELF. `binfmt_elf.c` patched to `return -ENOEXEC` if the byte doesn't match. | `elf.osabi` | 192 values | v3 |
+| **/proc/[pid]/status field rename** (v3) | `fs/proc/task_mmu.c` literals rewritten: `VmPeak` → `Raths246`, `VmRSS` → `Zibble023`, etc. Fingerprinting/privesc tooling that scrapes `/proc` breaks. | `kernel.proc_schema` | per-field seed-derived | v3 |
 
 ### What each defends against
 
@@ -113,6 +193,7 @@ distinct HMAC-SHA256 labels. The stack:
 
 - Not a confidentiality boundary. The seed is recoverable from any scrambled binary on disk by disassembling a few function prologues.
 - Not a defense against logic bugs, data-only attacks, or compromise of the build farm.
+- The v3 `EI_OSABI` gate is one byte (192 possible values) and is readable from byte 7 of any binary on the target; it stops untargeted/stock binaries, not an attacker who can read the filesystem and re-stamp. Its strength is that a stamped outsider still has to get syscall numbers, errno values and struct layouts right.
 - Not for cross-binary diversity — see [docs/IN-VM-GCC-PATH.md](docs/IN-VM-GCC-PATH.md) discussion of moving-target vs unique-target.
 
 See [plan/03-risks-and-honest-limitations.md](plan/03-risks-and-honest-limitations.md) for the full threat model.
@@ -130,16 +211,19 @@ The same `hello` binary built inside the VM:
 
 Repository [`docs/DEMO-EVIDENCE.md`](docs/DEMO-EVIDENCE.md) has captured terminal output for each.
 
-## Quick build (clean amd64 Linux host, ~30 min)
+## Quick build (v2 + in-VM gcc)
+
+Clean amd64 Linux host, ~30 min (for the stronger v3 image see
+[Start here](#start-here-the-v3-image-strongest-ci-verified)).
 
 ```bash
 git clone https://github.com/encrypted-execution/encrypted-linux
 cd encrypted-linux
 
 # Unit-level tests: post-pass mangling, GCC plugin, seed-lib determinism.
-make test                                       # ~30 sec
+make test                                       # 31 checks, a few min
 
-# Phase 1 + Phase 2 + randstruct + bundled toolchain image.
+# Overkill syscalls + randstruct kernel/musl + bundled Alpine gcc image.
 docker build -t encrypted-linux-image-build -f docker/Dockerfile.image-build .
 bash scripts/build-overkill-image.sh            # ~15 min
 bash scripts/build-overkill-musl-shared.sh      # ~2 min
@@ -147,11 +231,21 @@ bash scripts/extract-alpine-toolchain.sh        # ~2 min
 bash scripts/assemble-overkill-gcc-initramfs.sh # ~1 min
 
 # Boot and watch the auto-demo (boot, hello, in-VM compile, in-VM run).
-bash scripts/run-qemu.sh
+timeout 180 qemu-system-x86_64 -m 4G \
+    -kernel build/overkill/bzImage \
+    -initrd build/overkill/rootfs-gcc.cpio.gz \
+    -append "console=ttyS0 panic=5 loglevel=3 el_demo=auto" \
+    -nographic -no-reboot -accel tcg
+
+# See for yourself that this image accepts stock dynamic musl binaries:
+bash scripts/test-closure.sh --kernel build/overkill/bzImage \
+    --initrd build/overkill/rootfs-gcc.cpio.gz --sysroot build/overkill/sysroot   # FAILS on v2
 ```
 
-On arm64 hosts (M-series Macs) builds run under Docker's amd64 emulation
-— slower (1-2 hours total) but otherwise identical.
+The target is x86_64 only. On arm64 hosts (M-series Macs) the builds run
+under Docker's amd64 emulation and the VM boots under QEMU TCG; on a
+14-core M-series Mac the v2 chain above took ~15 min and
+`build-v3-image.sh` ~11 min. Use `gtimeout` (coreutils) for `timeout`.
 
 ## Repository layout
 
