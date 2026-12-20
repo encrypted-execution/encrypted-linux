@@ -30,13 +30,15 @@ working end-to-end. CI configured to validate the build.
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every push to main:
-- **unit-tests** (~5 min): build test image, run make demo-mangle, demo-plugin, demo-unistd, demo-gcc.
-- **overkill-build** (~25 min): build the full overkill image (kernel + musl + busybox), QEMU smoke-boot, assert hello prints.
-- **in-vm-gcc** (~30 min): full toolchain image with Alpine gcc bundled, QEMU smoke-boot with `el_demo=auto`, assert in-VM compile + run works.
+`.github/workflows/ci.yml` runs on every push to main and on PRs:
+- **unit-tests**: Track A post-pass mangling (5), GCC plugin (12), Track B seed-lib (14), overkill generator sanity.
+- **gcc-backend-patch**: builds the patched cross-compiler, verifies arg-register permutation (9).
+- **overkill-image**: builds the v2 overkill kernel + musl + busybox, QEMU smoke-boot, stock-ubuntu cross-host failure, and `scripts/test-outsider-rejection.sh` (stock-gcc outsiders refused inside the VM).
+- **v3-image**: builds v3, boots it and asserts each defense in effect (stamped hello runs, unstamped hello refused, errno permuted, /proc renamed), then runs the outsider-rejection test.
 
-`.github/workflows/overkill.yml` runs the heavy in-VM-gcc test on
-manual trigger or weekly schedule.
+`.github/workflows/overkill.yml` (v2 + bundled Alpine gcc, in-VM compile)
+runs on manual trigger or weekly schedule. NOTE: that image accepts
+dynamically-linked stock musl binaries — see README.
 
 ## Repo layout (current)
 

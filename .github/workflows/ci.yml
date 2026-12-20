@@ -180,6 +180,21 @@ jobs:
           fi
           echo "Cross-host failure confirmed (stock ubuntu rejected the binary)."
 
+      - name: Outsider binaries are refused INSIDE the VM
+        run: |
+          # The headline claim is "programs built outside the closure
+          # cannot execute on the target". Booting and running our OWN
+          # hello proves nothing about that; build ordinary programs with
+          # stock Alpine gcc, inject them, and assert they do not run.
+          # NOTE: this minimal rootfs has no /lib/ld-musl-x86_64.so.1, so
+          # the dynamic outsider fails for lack of a loader. The v2 image
+          # that DOES ship the scrambled loader (rootfs-gcc, overkill.yml)
+          # runs stock dynamic musl binaries — only v3's OSABI gate stops
+          # them; see the v3-image job.
+          bash scripts/test-outsider-rejection.sh \
+              build/overkill/bzImage build/overkill/rootfs.cpio.gz \
+              "hello from encrypted-linux OVERKILL" build/overkill-outsider.log
+
       - name: Upload artifacts
         if: always()
         uses: actions/upload-artifact@v6
@@ -194,4 +209,83 @@ jobs:
             build/generated/asm/unistd_seeded.h
             build/generated/asm/el_syscall_lookup.h
             qemu.log
+          retention-days: 7
+
+  # ──────────────────────────────────────────────────────────────────
+  # v3 image — the STRONGEST variant (overkill + randstruct + errno
+  # permutation + per-build ELF EI_OSABI exec gate + /proc rename).
+  # Assert each defense is actually in effect, not just that it boots.
+  # ──────────────────────────────────────────────────────────────────
+  v3-image:
+    name: v3 image (all defenses + outsider rejection)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install QEMU + coreutils
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y qemu-system-x86 coreutils
+
+      - name: Build image-build staging container
+        run: docker build -t encrypted-linux-image-build -f docker/Dockerfile.image-build .
+
+      - name: Build v3 (kernel + musl + busybox + hello, OSABI-stamped)
+        run: |
+          mkdir -p build
+          set -o pipefail
+          bash scripts/build-v3-image.sh 2>&1 | tee build/v3-build.log
+
+      - name: Boot v3 and assert every defense is in effect
+        run: |
+          # The log contains raw ELF bytes (ash echoing the refused stock
+          # binary), so force byte-oriented tr/grep/sed.
+          export LC_ALL=C
+          timeout 120 qemu-system-x86_64 -m 4G \
+              -kernel build/v3/bzImage \
+              -initrd build/v3/rootfs.cpio.gz \
+              -append "console=ttyS0 panic=5 loglevel=3 el_demo=auto" \
+              -nographic -no-reboot -accel tcg 2>&1 | tr -d '\r' > v3-qemu.log || true
+          cat v3-qemu.log
+          fail=0
+          # In-closure binary runs.
+          grep -aq "hello from encrypted-linux V3" v3-qemu.log \
+              || { echo "FAIL: stamped /bin/hello did not run"; fail=1; }
+          # The bundled stock (OSABI=0) hello prints the SAME text; it must
+          # be refused by the kernel, so the text must appear exactly once.
+          n=$(grep -ac "hello from encrypted-linux V3" v3-qemu.log || true)
+          [ "$n" = "1" ] || { echo "FAIL: V3 hello text seen $n times — stock-OSABI binary ran"; fail=1; }
+          # errno is permuted: ENOENT must not be the canonical 2.
+          e=$(sed -n 's/^errno after open(\/nonexistent): *\([0-9]*\).*/\1/p' v3-qemu.log | head -1)
+          { [ -n "$e" ] && [ "$e" != "2" ]; } \
+              || { echo "FAIL: errno for ENOENT is '$e' (canonical 2 => not permuted)"; fail=1; }
+          # /proc/self/status fields are renamed.
+          # (names come from this build's seed via gen-proc-rename.py)
+          renamed=$(python3 -c 'import json;print(json.load(open("build/generated/proc_rename.json"))["VmPeak"])')
+          grep -aq "^${renamed}:" v3-qemu.log \
+              || { echo "FAIL: renamed /proc field ${renamed} (VmPeak) missing"; fail=1; }
+          if grep -aqE "^(VmPeak|VmRSS):" v3-qemu.log; then
+              echo "FAIL: canonical /proc field names still present"; fail=1
+          fi
+          exit $fail
+
+      - name: Outsider binaries (stock Alpine gcc, static + dynamic) are refused
+        run: |
+          bash scripts/test-outsider-rejection.sh \
+              build/v3/bzImage build/v3/rootfs.cpio.gz \
+              "hello from encrypted-linux V3" build/v3-outsider.log
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: v3-image
+          path: |
+            build/v3/bzImage
+            build/v3/hello
+            build/v3/busybox
+            build/v3/rootfs.cpio.gz
+            build/v3-*.log
+            v3-qemu.log
           retention-days: 7
