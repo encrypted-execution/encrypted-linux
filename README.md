@@ -63,8 +63,12 @@ with a control that shows it can fail:
   On v3 the static and raw payloads are also re-stamped with the
   target's OSABI byte, as an attacker who read it off disk would; they
   must still fail on syscall numbers alone.
+  A refusal that rests on a missing file (no loader, exit 127) is
+  counted as a failure, not a pass.
 - **Control** — the same binaries and test block on a **vanilla** Alpine
-  6.6 kernel: every outsider must run, and the selftest must not pass.
+  6.6 kernel: every outsider must print `OUTSIDER RAN` and exit 0, and
+  the *same* negative and success assertions are re-run on that log and
+  must both FAIL — proof that neither test passes trivially.
 
 ```
 $ bash scripts/test-closure.sh --kernel build/v3/bzImage \
@@ -91,21 +95,18 @@ timeout: can't execute '/bin/outsider-raw': Exec format error
 Segmentation fault
 [closure] outsider-raw-stamped:
 Terminated                                  # ENOSYS forever, killed at 10 s
-== scrambled target: success test PASS, negative test PASS
-== booting VANILLA control
+== target: success test PASS
+== target: negative test PASS (outsider-dyn outsider-static outsider-raw outsider-static-stamped outsider-raw-stamped refused)
+== booting VANILLA control (stock kernel, stock busybox + musl loader, same binaries, same block)
 [closure] selftest:
 Segmentation fault
-[closure] outsider-dyn:
-OUTSIDER RAN: dyn
-[closure] outsider-static:
-OUTSIDER RAN: static
-[closure] outsider-raw:
-OUTSIDER RAN: raw
-[closure] outsider-static-stamped:
-OUTSIDER RAN: static
-[closure] outsider-raw-stamped:
-OUTSIDER RAN: raw
-== vanilla control: outsiders all ran, selftest did not pass (both tests can fail)
+== control: outsider-dyn printed 'OUTSIDER RAN: dyn' and exited 0
+== control: outsider-static printed 'OUTSIDER RAN: static' and exited 0
+== control: outsider-raw printed 'OUTSIDER RAN: raw' and exited 0
+== control: outsider-static-stamped printed 'OUTSIDER RAN: static' and exited 0
+== control: outsider-raw-stamped printed 'OUTSIDER RAN: raw' and exited 0
+== control: negative test correctly FAILS on the unprotected boot
+== control: success test correctly FAILS on the unprotected boot
 RESULT: PASS
 ```
 

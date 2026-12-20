@@ -190,14 +190,16 @@ jobs:
           # CONTROL: the same binaries on a vanilla Alpine kernel — every
           # outsider must run and the selftest must not pass, proving both
           # tests can fail.
-          # NOTE: this minimal rootfs has no /lib/ld-musl-x86_64.so.1, so
-          # outsider-dyn fails here for lack of a loader. The v2 image that
-          # DOES ship the scrambled loader (rootfs-gcc, overkill.yml) runs
-          # stock dynamic musl binaries; only v3's OSABI gate stops them.
+          # This minimal rootfs has no /lib/ld-musl-x86_64.so.1, so a
+          # dynamic outsider would only fail for lack of a loader — that is
+          # not evidence, and the harness rejects such "refusals". Only the
+          # static and raw-syscall outsiders are meaningful here; the
+          # dynamic case is asserted in v3-image.
           bash scripts/test-closure.sh \
               --kernel build/overkill/bzImage \
               --initrd build/overkill/rootfs.cpio.gz \
               --sysroot build/overkill/sysroot \
+              --outsiders "static raw" \
               --marker "hello from encrypted-linux OVERKILL"
 
       - name: Upload artifacts

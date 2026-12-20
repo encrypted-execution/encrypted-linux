@@ -43,6 +43,9 @@
 #                  add OSABI-stamped outsiders
 #   --marker M     string the image's own demo prints (asserted present)
 #   --no-control   skip the vanilla control boot
+#   --outsiders L  which stock outsiders to inject (default "dyn static raw").
+#                  Only drop "dyn" when the target has no dynamic loader at
+#                  all — a refusal that rests on a missing file is rejected.
 #
 # Env: IMAGE_BUILD_TAG (default encrypted-linux-image-build).
 # Requires: docker, qemu-system-x86_64, timeout|gtimeout, python3.
@@ -54,7 +57,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${REPO_ROOT}"
 export LC_ALL=C
 
-KERNEL= INITRD= SYSROOT= STAMP=0 MARKER= CONTROL=1
+KERNEL= INITRD= SYSROOT= STAMP=0 MARKER= CONTROL=1 BASE_OUTSIDERS="dyn static raw"
 while [ $# -gt 0 ]; do
     case "$1" in
         --kernel)  KERNEL=$2; shift 2;;
@@ -63,6 +66,7 @@ while [ $# -gt 0 ]; do
         --stamp)   STAMP=1; shift;;
         --marker)  MARKER=$2; shift 2;;
         --no-control) CONTROL=0; shift;;
+        --outsiders) BASE_OUTSIDERS=$2; shift 2;;
         *) echo "unknown arg $1"; exit 2;;
     esac
 done
@@ -164,7 +168,8 @@ docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" \
     -v "${REPO_ROOT}":/work -w /work "${IMAGE_BUILD_TAG}" \
     "/work/${SYSROOT}/usr/bin/musl-gcc" -static -O2 "/work/${W}/selftest.c" -o "/work/${W}/bin/selftest"
 
-OUTSIDERS="outsider-dyn outsider-static outsider-raw"
+OUTSIDERS=""
+for o in ${BASE_OUTSIDERS}; do OUTSIDERS="${OUTSIDERS} outsider-${o}"; done
 if [ "${STAMP}" = 1 ]; then
     python3 scripts/stamp-elf-osabi.py "${W}/bin/selftest"
     cp "${W}/bin/outsider-static" "${W}/bin/outsider-static-stamped"
@@ -175,6 +180,8 @@ fi
 
 {
     echo "echo '=== CLOSURE-TEST BEGIN ==='"
+    # The image's own busybox (in-closure) must produce correct output too.
+    echo "echo \"busybox-check: \$(echo 'scrambled 6 x 7' | /bin/busybox sed 's/6 x 7/= 42/')\""
     for b in selftest ${OUTSIDERS}; do
         echo "echo '[closure] ${b}:'"
         echo "/bin/busybox timeout 10 /bin/${b}; echo \"  -> ${b} exit \$?\""
@@ -213,13 +220,37 @@ boot() {  # kernel initrd log
 }
 fail=0
 bad() { echo "FAIL: $*"; fail=1; }
-check_selftest_pass() {  # log
+section() {  # log binary -> that binary's output block
+    sed -n "/\[closure\] $2:/,/-> $2 exit/p" "$1"
+}
+# SUCCESS assertion: the in-closure selftest's OUTPUT is correct.
+success_assert() {  # log ; returns 0 iff every check holds
+    local rc=0 c
     for c in file-roundtrip stat-size errno-ENOENT mmap fork-wait pipe; do
-        grep -aqx "selftest ${c}: ok" "$1" || bad "selftest line '${c}: ok' missing"
+        grep -aqx "selftest ${c}: ok" "$1" || { echo "  - selftest line '${c}: ok' missing"; rc=1; }
     done
-    grep -aqx "selftest fnv1a=${EXPECTED_FNV}" "$1" || bad "selftest checksum != host-computed ${EXPECTED_FNV}"
-    grep -aqx "SELFTEST PASS 6/6" "$1" || bad "SELFTEST PASS 6/6 missing"
-    grep -aqx "  -> selftest exit 0" "$1" || bad "selftest did not exit 0"
+    grep -aqx "selftest fnv1a=${EXPECTED_FNV}" "$1" || { echo "  - checksum != host-computed ${EXPECTED_FNV}"; rc=1; }
+    grep -aqx "SELFTEST PASS 6/6" "$1" || { echo "  - 'SELFTEST PASS 6/6' missing"; rc=1; }
+    grep -aqx "  -> selftest exit 0" "$1" || { echo "  - selftest did not exit 0"; rc=1; }
+    grep -aqx "busybox-check: scrambled = 42" "$1" || { echo "  - in-closure busybox sed output wrong"; rc=1; }
+    return ${rc}
+}
+# NEGATIVE assertion: every outsider was refused, for a real reason.
+# A "refusal" caused by a missing file (no loader / not found, exit 127)
+# says nothing about the defense and counts as a failure.
+negative_assert() {  # log ; returns 0 iff every outsider was genuinely refused
+    local rc=0 b sec
+    for b in ${OUTSIDERS}; do
+        sec=$(section "$1" "${b}")
+        if [ -z "${sec}" ]; then
+            echo "  - ${b}: no output block"; rc=1
+        elif echo "${sec}" | grep -aq "OUTSIDER RAN"; then
+            echo "  - ${b}: EXECUTED (built outside the closure)"; rc=1
+        elif echo "${sec}" | grep -aqE "No such file or directory|: not found|-> ${b} exit 127$"; then
+            echo "  - ${b}: refused only because a file is missing — not evidence of the defense"; rc=1
+        fi
+    done
+    return ${rc}
 }
 
 # ── 4. Scrambled target ────────────────────────────────────────────
@@ -229,13 +260,10 @@ grep -aq "CLOSURE-TEST END" "${W}/target.log" || bad "target: test block did not
 if [ -n "${MARKER}" ]; then
     grep -aqF "${MARKER}" "${W}/target.log" || bad "target: image's own marker '${MARKER}' missing"
 fi
-check_selftest_pass "${W}/target.log"
-for b in ${OUTSIDERS}; do
-    if grep -aq "OUTSIDER RAN" <(sed -n "/\[closure\] ${b}:/,/-> ${b} exit/p" "${W}/target.log"); then
-        bad "target: ${b} (built outside the closure) EXECUTED"
-    fi
-done
-echo "== scrambled target: $([ ${fail} = 0 ] && echo 'success test PASS, negative test PASS' || echo FAILED)"
+if success_assert "${W}/target.log"; then echo "== target: success test PASS"
+else bad "target: success test"; fi
+if negative_assert "${W}/target.log"; then echo "== target: negative test PASS (${OUTSIDERS# } refused)"
+else bad "target: negative test"; fi
 
 # ── 5. Vanilla control ─────────────────────────────────────────────
 if [ "${CONTROL}" = 1 ]; then
@@ -243,19 +271,30 @@ if [ "${CONTROL}" = 1 ]; then
     docker run --rm --platform linux/amd64 -v "${REPO_ROOT}/${W}":/w alpine:3.20 sh -euc '
         apk add -q linux-virt >/dev/null 2>&1; cp /boot/vmlinuz-virt /w/vmlinuz-vanilla
         ls /lib/modules'
-    echo "== booting VANILLA control"
+    echo "== booting VANILLA control (stock kernel, stock busybox + musl loader, same binaries, same block)"
     boot "${W}/vmlinuz-vanilla" "${W}/control.cpio.gz" "${W}/control.log"
-    cfail=${fail}; fail=0
     grep -aq "CLOSURE-TEST END" "${W}/control.log" || bad "control: test block did not complete"
     for b in ${OUTSIDERS}; do
         n=${b%-stamped}; n=${n#outsider-}
-        sed -n "/\[closure\] ${b}:/,/-> ${b} exit/p" "${W}/control.log" | grep -aqx "OUTSIDER RAN: ${n}" \
-            || bad "control: ${b} did NOT run on vanilla — negative test would pass trivially"
+        sec=$(section "${W}/control.log" "${b}")
+        if echo "${sec}" | grep -aqx "OUTSIDER RAN: ${n}" && echo "${sec}" | grep -aqx "  -> ${b} exit 0"; then
+            echo "== control: ${b} printed 'OUTSIDER RAN: ${n}' and exited 0"
+        else
+            bad "control: ${b} did not print 'OUTSIDER RAN: ${n}' + exit 0 on the vanilla target"
+        fi
     done
-    grep -aqx "SELFTEST PASS 6/6" "${W}/control.log" \
-        && bad "control: in-closure selftest PASSED on vanilla — success test does not depend on the scrambled kernel"
-    echo "== vanilla control: $([ ${fail} = 0 ] && echo 'outsiders all ran, selftest did not pass (both tests can fail)' || echo FAILED)"
-    fail=$(( cfail | fail ))
+    echo "== control: running the SAME negative assertion on the unprotected boot:"
+    if negative_assert "${W}/control.log"; then
+        bad "control: negative test PASSES on the unprotected boot — it cannot detect anything"
+    else
+        echo "== control: negative test correctly FAILS on the unprotected boot"
+    fi
+    echo "== control: running the SAME success assertion on the unprotected boot:"
+    if success_assert "${W}/control.log"; then
+        bad "control: success test PASSES on the unprotected boot — it does not depend on the scrambled kernel"
+    else
+        echo "== control: success test correctly FAILS on the unprotected boot"
+    fi
 fi
 
 if [ "${fail}" -ne 0 ]; then
