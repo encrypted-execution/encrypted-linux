@@ -6,8 +6,9 @@
 
 A bootable x86_64 Linux where the kernel's syscall numbers, struct
 layouts, errno values, `/proc` schema and ELF exec gate are all derived
-per-build from a single master seed. On the **v3** image, programs
-built outside the closure are refused by the kernel before they run.
+per-build from a single master seed. On both bootable images (v3 and
+the v2 in-VM-gcc image), programs built outside the closure are refused
+by the kernel before they run.
 
 Instantiation of the [Encrypted Execution](https://www.encrypted-execution.com)
 thesis (Gore 2025) at the `<compiler-codegen-backend, ISA>` layer — the
@@ -113,38 +114,58 @@ RESULT: PASS
 CI (`v3-image` job, on every push and PR) runs exactly this, after
 asserting the image's own demo: the stamped hello runs, the unstamped
 stock hello is refused, ENOENT is not 2, and the `/proc` field names are
-renamed. The `overkill-image` job runs the same closure tests against v2.
+renamed. The `overkill-image` job runs the same closure tests against
+the v2 in-VM-gcc image (below).
 
-## The v2 "overkill + in-VM gcc" image — weaker, read this first
+## The v2 "overkill + in-VM gcc" image
 
 The v2 image boots with Alpine's gcc bundled so you can compile inside
-the VM. It does **not** have the v3 exec gate, and it installs the
-scrambled musl as the system dynamic loader. Consequence: **any
-ordinary dynamically-linked musl program (e.g. one built on stock
-Alpine) runs on it**, because it picks up scrambled syscall numbers
-from the scrambled loader — that is exactly how the bundled Alpine gcc
-runs. Only static binaries with canonical syscall numbers are stopped.
-`scripts/test-closure.sh` FAILS against this image, and that is the
-honest result:
+the VM, using the scrambled musl as the system dynamic loader. It has
+the same per-build `EI_OSABI` exec gate as v3: every executable shipped
+in the image (busybox, hello, the musl loader, gcc, cc1, collect2, as,
+ld, ...) is stamped at build time by `scripts/stamp-elf-osabi-tree.py`,
+and the in-VM `ld` is a wrapper that stamps its output, so "compile
+inside the VM, run inside the VM" still works while stock binaries
+dropped onto the system — including dynamically-linked musl ones that
+would otherwise pick up the scrambled loader — are refused.
 
 ```
 $ bash scripts/test-closure.sh --kernel build/overkill/bzImage \
-      --initrd build/overkill/rootfs-gcc.cpio.gz --sysroot build/overkill/sysroot
+      --initrd build/overkill/rootfs-gcc.cpio.gz --sysroot build/overkill/sysroot \
+      --stamp --in-vm-gcc --marker "hello from encrypted-linux OVERKILL"
 [closure] selftest:
 SELFTEST PASS 6/6
 [closure] outsider-dyn:
-OUTSIDER RAN: dyn
-  -> outsider-dyn exit 0
+timeout: can't execute '/bin/outsider-dyn': Exec format error
 [closure] outsider-static:
-Segmentation fault
+timeout: can't execute '/bin/outsider-static': Exec format error
 [closure] outsider-raw:
+timeout: can't execute '/bin/outsider-raw': Exec format error
+[closure] outsider-static-stamped:
+Segmentation fault
+[closure] outsider-raw-stamped:
 Terminated
-FAIL: target: outsider-dyn (built outside the closure) EXECUTED
-RESULT: FAIL
+[closure] vm-compile:                      # gcc INSIDE the VM, selftest.c
+  -> vm-compile exit 0
+[closure] vmselftest:                      # the in-VM-linked binary runs
+selftest fnv1a=fabcf9c3
+SELFTEST PASS 6/6
+  -> vmselftest exit 0
+== target: success test PASS (selftest vmselftest)
+== target: negative test PASS (outsider-dyn outsider-static outsider-raw outsider-static-stamped outsider-raw-stamped refused)
+== control: negative test correctly FAILS on the unprotected boot
+== control: success test correctly FAILS on the unprotected boot
+RESULT: PASS
 ```
 
-Use it to explore the toolchain, not as evidence of the defense. Build
-steps are under [Quick build](#quick-build-v2--in-vm-gcc). Boot:
+Caveat specific to this image: because the in-VM toolchain is stock
+Alpine gcc whose output is made runnable by the stamp, a stock
+*dynamic* musl binary that an attacker re-stamps with the (readable)
+OSABI byte is indistinguishable from an in-VM-compiled one and will run.
+Static and raw-syscall payloads still fail on syscall numbers even when
+re-stamped. v3 ships no dynamic loader, so it has no such path.
+
+Build steps are under [Quick build](#quick-build-v2--in-vm-gcc). Boot:
 
 ```
 timeout 180 qemu-system-x86_64 -m 4G \
@@ -177,7 +198,7 @@ layer is actually applied today (verified by `objdump` of the shipped
 | **Symbol mangling** | Every external C function gets `__abi_<8hex>` suffixed via GCC plugin OR objcopy post-pass. Stock binaries can't link against scrambled libs. | `user.abi` (per symbol) | per-symbol unique | unit demo only (`make demo-mangle`, `demo-plugin`) |
 | **ELF entry bridge** | musl's `_start` patched: `mov %rsp, %r<X>` where X is the seed's arg0 register. Bridges kernel→userspace canonical handoff to the scrambling-GCC's permuted C ABI. | (uses `user.abi`) | matches GCC | not in shipped images |
 | **Errno permutation** (v3) | UAPI `asm-generic/errno{,-base}.h` and musl's `bits/errno.h` replaced with a Fisher-Yates permutation of POSIX errno values. POSIX guarantees names, not numbers. | `kernel.errno` | 133! permutations (`>10²²⁵`) | v3 |
-| **ELF EI_OSABI gate** (v3) | Per-build byte (64-255) stamped into byte 7 of every shipping ELF. `binfmt_elf.c` patched to `return -ENOEXEC` if the byte doesn't match. | `elf.osabi` | 192 values | v3 |
+| **ELF EI_OSABI gate** | Per-build byte (64-255) stamped into byte 7 of every shipping ELF. `binfmt_elf.c` patched to `return -ENOEXEC` if the byte doesn't match. | `elf.osabi` | 192 values | v2, v3 |
 | **/proc/[pid]/status field rename** (v3) | `fs/proc/task_mmu.c` literals rewritten: `VmPeak` → `Raths246`, `VmRSS` → `Zibble023`, etc. Fingerprinting/privesc tooling that scrapes `/proc` breaks. | `kernel.proc_schema` | per-field seed-derived | v3 |
 
 ### What each defends against
@@ -187,14 +208,14 @@ layer is actually applied today (verified by `objdump` of the shipped
 - **Symbol mangling** — attacker can't `LD_PRELOAD` a malicious `libc.so` with a `printf` override; the host binary doesn't reference `printf`, it references `printf__abi_<hex>`.
 - **Register-ABI permutation** — even if attacker constructs a ROP chain inside the scrambled libc, the gadgets' calling convention is wrong; `pop %rdi; ret` no longer loads arg0.
 - **Errno permutation** (v3) — exploit payloads that branch on errno values (e.g., `if (errno == EACCES) try_other_path()`) take the wrong branch; libc error-string tables look like garbage; CVE PoC scripts that grep for `ENOSYS` or `EPERM` in dmesg miss everything.
-- **ELF EI_OSABI gate** (v3) — any binary not stamped by this build's `scripts/stamp-elf-osabi.py` is rejected at exec time by the kernel. Stock-distro tools (`/bin/sh`, `python3`, attacker-uploaded ELFs) all fail before the loader runs.
+- **ELF EI_OSABI gate** (v2 + v3) — any binary not stamped by this build's `scripts/stamp-elf-osabi.py` is rejected at exec time by the kernel. Stock-distro tools (`/bin/sh`, `python3`, attacker-uploaded ELFs) all fail before the loader runs.
 - **/proc field rename** (v3) — process/memory-info-scraping tooling (privesc enumerators like `linpeas`, observability agents, fingerprinting scripts) sees an unknown schema and either errors out or reports zero/blank fields.
 
 ### What it doesn't defend against (honest framing)
 
 - Not a confidentiality boundary. The seed is recoverable from any scrambled binary on disk by disassembling a few function prologues.
 - Not a defense against logic bugs, data-only attacks, or compromise of the build farm.
-- The v3 `EI_OSABI` gate is one byte (192 possible values) and is readable from byte 7 of any binary on the target; it stops untargeted/stock binaries, not an attacker who can read the filesystem and re-stamp. Its strength is that a stamped outsider still has to get syscall numbers, errno values and struct layouts right.
+- The `EI_OSABI` gate is one byte (192 possible values) and is readable from byte 7 of any binary on the target; it stops untargeted/stock binaries, not an attacker who can read the filesystem and re-stamp. Its strength is that a stamped outsider still has to get syscall numbers, errno values and struct layouts right.
 - Not for cross-binary diversity — see [docs/IN-VM-GCC-PATH.md](docs/IN-VM-GCC-PATH.md) discussion of moving-target vs unique-target.
 
 See [plan/03-risks-and-honest-limitations.md](plan/03-risks-and-honest-limitations.md) for the full threat model.
@@ -238,9 +259,10 @@ timeout 180 qemu-system-x86_64 -m 4G \
     -append "console=ttyS0 panic=5 loglevel=3 el_demo=auto" \
     -nographic -no-reboot -accel tcg
 
-# See for yourself that this image accepts stock dynamic musl binaries:
+# Success + negative tests with a vanilla control (see above):
 bash scripts/test-closure.sh --kernel build/overkill/bzImage \
-    --initrd build/overkill/rootfs-gcc.cpio.gz --sysroot build/overkill/sysroot   # FAILS on v2
+    --initrd build/overkill/rootfs-gcc.cpio.gz --sysroot build/overkill/sysroot \
+    --stamp --in-vm-gcc --marker "hello from encrypted-linux OVERKILL"
 ```
 
 The target is x86_64 only. On arm64 hosts (M-series Macs) the builds run

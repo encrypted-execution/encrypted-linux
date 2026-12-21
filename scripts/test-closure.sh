@@ -43,6 +43,9 @@
 #                  add OSABI-stamped outsiders
 #   --marker M     string the image's own demo prints (asserted present)
 #   --no-control   skip the vanilla control boot
+#   --in-vm-gcc    the target bundles gcc: ALSO compile selftest.c INSIDE
+#                  the VM with /usr/bin/gcc and require that binary's
+#                  output to pass the same success assertion
 #   --outsiders L  which stock outsiders to inject (default "dyn static raw").
 #                  Only drop "dyn" when the target has no dynamic loader at
 #                  all — a refusal that rests on a missing file is rejected.
@@ -57,7 +60,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${REPO_ROOT}"
 export LC_ALL=C
 
-KERNEL= INITRD= SYSROOT= STAMP=0 MARKER= CONTROL=1 BASE_OUTSIDERS="dyn static raw"
+KERNEL= INITRD= SYSROOT= STAMP=0 MARKER= CONTROL=1 BASE_OUTSIDERS="dyn static raw" IN_VM_GCC=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --kernel)  KERNEL=$2; shift 2;;
@@ -67,6 +70,7 @@ while [ $# -gt 0 ]; do
         --marker)  MARKER=$2; shift 2;;
         --no-control) CONTROL=0; shift;;
         --outsiders) BASE_OUTSIDERS=$2; shift 2;;
+        --in-vm-gcc) IN_VM_GCC=1; shift;;
         *) echo "unknown arg $1"; exit 2;;
     esac
 done
@@ -186,6 +190,12 @@ fi
         echo "echo '[closure] ${b}:'"
         echo "/bin/busybox timeout 10 /bin/${b}; echo \"  -> ${b} exit \$?\""
     done
+    if [ "${IN_VM_GCC}" = 1 ]; then
+        echo "echo '[closure] vm-compile:'"
+        echo "/usr/bin/gcc -O2 /src/selftest.c -o /tmp/vmselftest 2>&1; echo \"  -> vm-compile exit \$?\""
+        echo "echo '[closure] vmselftest:'"
+        echo "/bin/busybox timeout 20 /tmp/vmselftest; echo \"  -> vmselftest exit \$?\""
+    fi
     echo "echo '=== CLOSURE-TEST END ==='"
 } > "${W}/block.sh"
 
@@ -197,6 +207,7 @@ docker run --rm --platform linux/amd64 -v "${REPO_ROOT}/${W}":/w alpine:3.20 sh 
     rm -rf /t; mkdir /t; cd /t
     gzip -dc /w/target-in.cpio.gz | cpio -id 2>/dev/null
     cp /w/bin/* bin/; chmod 0755 bin/selftest bin/outsider-*
+    mkdir -p src; cp /w/selftest.c src/selftest.c
     awk -v blk=/w/block.sh "{ print } /mount -t proc/ && !d { while ((getline l < blk) > 0) print l; d = 1 }" init > init.new
     grep -q CLOSURE-TEST init.new || { echo "no mount -t proc line in target /init"; exit 1; }
     mv init.new init; chmod 0755 init
@@ -212,9 +223,12 @@ docker run --rm --platform linux/amd64 -v "${REPO_ROOT}/${W}":/w alpine:3.20 sh 
 
 boot() {  # kernel initrd log
     set +e
+    # Serial straight to a file and stdin from /dev/null, so the boot
+    # behaves the same in CI, a terminal, or a detached background job.
     "${TIMEOUT_BIN}" 400 qemu-system-x86_64 -m 2G -kernel "$1" -initrd "$2" \
         -append "console=ttyS0 panic=5 loglevel=3 el_demo=auto" \
-        -nographic -no-reboot -accel tcg 2>&1 | tr -d '\r' > "$3"
+        -display none -serial "file:$3.raw" -no-reboot -accel tcg < /dev/null > /dev/null 2>&1
+    tr -d '\r' < "$3.raw" > "$3"
     set -e
     sed -n '/CLOSURE-TEST BEGIN/,/CLOSURE-TEST END/p' "$3"
 }
@@ -224,15 +238,18 @@ section() {  # log binary -> that binary's output block
     sed -n "/\[closure\] $2:/,/-> $2 exit/p" "$1"
 }
 # SUCCESS assertion: the in-closure selftest's OUTPUT is correct.
-success_assert() {  # log ; returns 0 iff every check holds
-    local rc=0 c
-    for c in file-roundtrip stat-size errno-ENOENT mmap fork-wait pipe; do
-        grep -aqx "selftest ${c}: ok" "$1" || { echo "  - selftest line '${c}: ok' missing"; rc=1; }
+success_assert() {  # log [binary...] ; returns 0 iff every check holds
+    local log=$1 rc=0 c b sec; shift
+    for b in "${@:-selftest}"; do
+        sec=$(section "${log}" "${b}")
+        for c in file-roundtrip stat-size errno-ENOENT mmap fork-wait pipe; do
+            echo "${sec}" | grep -aqx "selftest ${c}: ok" || { echo "  - ${b}: line 'selftest ${c}: ok' missing"; rc=1; }
+        done
+        echo "${sec}" | grep -aqx "selftest fnv1a=${EXPECTED_FNV}" || { echo "  - ${b}: checksum != host-computed ${EXPECTED_FNV}"; rc=1; }
+        echo "${sec}" | grep -aqx "SELFTEST PASS 6/6" || { echo "  - ${b}: 'SELFTEST PASS 6/6' missing"; rc=1; }
+        echo "${sec}" | grep -aqx "  -> ${b} exit 0" || { echo "  - ${b}: did not exit 0"; rc=1; }
     done
-    grep -aqx "selftest fnv1a=${EXPECTED_FNV}" "$1" || { echo "  - checksum != host-computed ${EXPECTED_FNV}"; rc=1; }
-    grep -aqx "SELFTEST PASS 6/6" "$1" || { echo "  - 'SELFTEST PASS 6/6' missing"; rc=1; }
-    grep -aqx "  -> selftest exit 0" "$1" || { echo "  - selftest did not exit 0"; rc=1; }
-    grep -aqx "busybox-check: scrambled = 42" "$1" || { echo "  - in-closure busybox sed output wrong"; rc=1; }
+    grep -aqx "busybox-check: scrambled = 42" "${log}" || { echo "  - in-closure busybox sed output wrong"; rc=1; }
     return ${rc}
 }
 # NEGATIVE assertion: every outsider was refused, for a real reason.
@@ -260,7 +277,13 @@ grep -aq "CLOSURE-TEST END" "${W}/target.log" || bad "target: test block did not
 if [ -n "${MARKER}" ]; then
     grep -aqF "${MARKER}" "${W}/target.log" || bad "target: image's own marker '${MARKER}' missing"
 fi
-if success_assert "${W}/target.log"; then echo "== target: success test PASS"
+SUCCESS_BINS="selftest"
+if [ "${IN_VM_GCC}" = 1 ]; then
+    SUCCESS_BINS="selftest vmselftest"
+    section "${W}/target.log" vm-compile | grep -aqx "  -> vm-compile exit 0" \
+        || bad "target: in-VM gcc compile of selftest.c failed"
+fi
+if success_assert "${W}/target.log" ${SUCCESS_BINS}; then echo "== target: success test PASS (${SUCCESS_BINS})"
 else bad "target: success test"; fi
 if negative_assert "${W}/target.log"; then echo "== target: negative test PASS (${OUTSIDERS# } refused)"
 else bad "target: negative test"; fi

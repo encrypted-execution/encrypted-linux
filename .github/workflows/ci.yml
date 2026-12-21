@@ -101,7 +101,7 @@ jobs:
   overkill-image:
     name: Overkill image (kernel + musl + hello + QEMU smoke)
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
 
@@ -180,26 +180,53 @@ jobs:
           fi
           echo "Cross-host failure confirmed (stock ubuntu rejected the binary)."
 
-      - name: Closure tests — success (in-closure output) + negative (stock-gcc outsiders), with vanilla control
+      - name: Verify EI_OSABI exec gate patched into the kernel
         run: |
-          # SUCCESS: an in-closure selftest built with this build's musl does
-          # file/stat/errno/mmap/fork/pipe work; its output is checked line
-          # by line plus a host-computed checksum.
-          # NEGATIVE: dynamic, static and raw-syscall (shellcode-style)
-          # programs built with stock Alpine gcc must not run.
-          # CONTROL: the same binaries on a vanilla Alpine kernel — every
-          # outsider must run and the selftest must not pass, proving both
-          # tests can fail.
-          # This minimal rootfs has no /lib/ld-musl-x86_64.so.1, so a
-          # dynamic outsider would only fail for lack of a loader — that is
-          # not evidence, and the harness rejects such "refusals". Only the
-          # static and raw-syscall outsiders are meaningful here; the
-          # dynamic case is asserted in v3-image.
+          grep -q "load_elf_binary gated on EI_OSABI" build/overkill-build.log \
+              || (echo "OSABI gate not applied"; exit 1)
+          grep -q "stamped /work/build/overkill/hello" build/overkill-build.log
+          grep -q "stamped /work/build/overkill/busybox" build/overkill-build.log
+          echo "binfmt_elf gate applied; hello + busybox stamped."
+
+      - name: Build rootfs-gcc (scrambled musl loader + stamped Alpine gcc toolchain)
+        run: |
+          bash scripts/build-overkill-musl-shared.sh
+          bash scripts/extract-alpine-toolchain.sh
+          bash scripts/assemble-overkill-gcc-initramfs.sh
+
+      - name: In-VM compile works and the compiled program prints correct output
+        run: |
+          export LC_ALL=C
+          timeout 300 qemu-system-x86_64 -m 4G \
+              -kernel build/overkill/bzImage \
+              -initrd build/overkill/rootfs-gcc.cpio.gz \
+              -append "console=ttyS0 panic=5 loglevel=3 el_demo=auto" \
+              -nographic -no-reboot -accel tcg 2>&1 | tr -d '\r' > qemu-gcc.log || true
+          cat qemu-gcc.log
+          fail=0
+          grep -aqx "hello from encrypted-linux OVERKILL (64-bit syscalls)!" qemu-gcc.log \
+              || { echo "FAIL: stamped /bin/hello output missing"; fail=1; }
+          grep -aqx "  compile OK" qemu-gcc.log || { echo "FAIL: in-VM gcc compile failed"; fail=1; }
+          # The in-VM-linked binary must print exactly this and exit 0 —
+          # only possible if the in-VM ld wrapper stamped it for the gate.
+          sed -n '/\[step 3\]/,$p' qemu-gcc.log | grep -aqx "compiled INSIDE the encrypted-linux VM!" \
+              || { echo "FAIL: in-VM-compiled binary did not print its output"; fail=1; }
+          sed -n '/\[step 3\]/,$p' qemu-gcc.log | grep -aqx "  -> exit 0" \
+              || { echo "FAIL: in-VM-compiled binary did not exit 0"; fail=1; }
+          exit $fail
+
+      - name: Closure tests on rootfs-gcc — success (incl. in-VM-compiled selftest) + negative (real loader present), with vanilla control
+        run: |
+          # The REAL in-VM-gcc rootfs, with the scrambled musl loader at
+          # /lib/ld-musl-x86_64.so.1 — a dynamic outsider can only be
+          # stopped here by the EI_OSABI exec gate, never by a missing file.
+          # --in-vm-gcc additionally compiles selftest.c INSIDE the VM and
+          # requires that binary's output to pass the success assertion.
           bash scripts/test-closure.sh \
               --kernel build/overkill/bzImage \
-              --initrd build/overkill/rootfs.cpio.gz \
+              --initrd build/overkill/rootfs-gcc.cpio.gz \
               --sysroot build/overkill/sysroot \
-              --outsiders "static raw" \
+              --stamp --in-vm-gcc \
               --marker "hello from encrypted-linux OVERKILL"
 
       - name: Upload artifacts
@@ -214,6 +241,7 @@ jobs:
             build/overkill/rootfs.cpio.gz
             build/overkill-*.log
             build/closure-test/*.log
+            qemu-gcc.log
             build/generated/asm/unistd_seeded.h
             build/generated/asm/el_syscall_lookup.h
             qemu.log
