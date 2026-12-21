@@ -88,8 +88,9 @@ def apply_elf_osabi():
         )
         m = anchor2.search(txt)
     if not m:
-        print("  ELF OSABI: WARNING — couldn't find load_elf_binary anchor")
-        return
+        # Fatal: a silently missing gate would ship an image that accepts
+        # every stock binary.
+        sys.exit("  ELF OSABI: ERROR — couldn't find load_elf_binary anchor")
 
     insertion = (
         "\n"
@@ -138,10 +139,21 @@ def apply_proc_rename():
 def main() -> int:
     if not KERNEL_SRC.is_dir():
         sys.exit(f"kernel source not at {KERNEL_SRC}")
-    print("=== Applying v3 kernel patches ===")
-    apply_errno()
-    apply_elf_osabi()
-    apply_proc_rename()
+    # V3_PATCHES selects a subset (comma list of errno,osabi,proc); the v2
+    # overkill image uses V3_PATCHES=osabi to get just the exec gate.
+    wanted = set(os.environ.get("V3_PATCHES", "errno,osabi,proc").split(","))
+    unknown = wanted - {"errno", "osabi", "proc"}
+    if unknown:
+        sys.exit(f"unknown V3_PATCHES entries: {sorted(unknown)}")
+    print(f"=== Applying v3 kernel patches: {','.join(sorted(wanted))} ===")
+    if "errno" in wanted:
+        apply_errno()
+    if "osabi" in wanted:
+        apply_elf_osabi()
+        if "ENCRYPTED_LINUX_ELF_OSABI" not in (KERNEL_SRC / "fs" / "binfmt_elf.c").read_text():
+            sys.exit("ELF OSABI gate not present in fs/binfmt_elf.c after patching")
+    if "proc" in wanted:
+        apply_proc_rename()
     return 0
 
 

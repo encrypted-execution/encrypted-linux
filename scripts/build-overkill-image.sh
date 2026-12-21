@@ -8,6 +8,8 @@
 #   - kernel keeps canonical syscall_64.tbl (not replaced)
 #   - kernel is patched to use el_syscall_lookup() in do_syscall_x64
 #   - musl uses ULL-suffixed __NR_* + movabsq in hardcoded asm
+#   - kernel binfmt_elf refuses ELFs without this build's EI_OSABI byte
+#     (same gate as v3); hello + busybox are stamped
 #
 # Output: build/overkill/{bzImage,rootfs.cpio.gz,hello}
 #
@@ -21,6 +23,8 @@ echo "=== Step 1a: generate 64-bit overkill syscall headers ==="
 python3 scripts/gen-overkill-syscalls.py >/dev/null
 echo "=== Step 1b: generate kernel randstruct seed ==="
 python3 scripts/gen-randstruct-seed.py >/dev/null
+echo "=== Step 1c: generate per-build ELF EI_OSABI byte (exec gate) ==="
+python3 scripts/gen-elf-osabi.py
 head -5 build/generated/asm/el_syscall_lookup.h
 echo "..."
 grep -E "0x[0-9a-f]+ULL.*write |0x[0-9a-f]+ULL.*read |0x[0-9a-f]+ULL.*execve " \
@@ -52,6 +56,11 @@ cd /opt/linux
 KERNEL_SRC=/opt/linux \
 LOOKUP_HEADER_SRC=/work/build/generated/asm/el_syscall_lookup.h \
     python3 /work/scripts/apply-kernel-overkill.py
+
+# Per-build EI_OSABI exec gate in binfmt_elf (same gate as v3): the kernel
+# refuses any ELF executable not stamped with this build's byte.
+KERNEL_SRC=/opt/linux GENERATED=/work/build/generated V3_PATCHES=osabi \
+    python3 /work/scripts/apply-v3-kernel-patches.py
 
 # Install our deterministic randstruct seed so struct-layout
 # randomization is per-encrypted-linux-build reproducible.
@@ -162,6 +171,10 @@ make -j$(nproc) CC=/work/build/overkill/sysroot/usr/bin/musl-gcc \
     > /work/build/overkill/busybox-build.log 2>&1
 cp busybox /work/build/overkill/busybox
 file /work/build/overkill/busybox
+
+echo "=== Stamp shipped ELFs with per-build EI_OSABI ==="
+python3 /work/scripts/stamp-elf-osabi.py \
+    /work/build/overkill/hello /work/build/overkill/busybox
 INSIDE
 chmod +x tmp-overkill-driver.sh
 

@@ -115,6 +115,7 @@ echo "  encrypted-linux OVERKILL + in-VM GCC"
 echo "  - kernel: 64-bit overkill syscall dispatch"
 echo "  - libc:   overkill musl (scrambled syscalls)"
 echo "  - gcc:    Alpine's binary, dynamic-linked to overkill libc"
+echo "  - exec:   per-build EI_OSABI gate; in-VM ld stamps its output"
 echo "============================================================="
 echo
 
@@ -143,6 +144,45 @@ fi
 INIT
 chmod +x "${ROOT}/init"
 ln -sf init "${ROOT}/sbin/init"
+
+# 6. Per-build EI_OSABI exec gate. The kernel (binfmt_elf) refuses any
+#    executable not carrying this build's byte, so stamp every ELF
+#    executable we ship — busybox, hello, the musl loader, and the whole
+#    Alpine toolchain (gcc, cc1, collect2, as, ld, lto-wrapper, ...).
+#    Stock binaries an attacker drops in are NOT stamped and won't exec.
+python3 /work/scripts/stamp-elf-osabi-tree.py "${ROOT}" --also /lib/ld-musl-x86_64.so.1
+
+# 7. In-VM links must come out stamped too, or "compile inside the VM,
+#    run inside the VM" breaks. Replace every `ld` collect2 might pick
+#    with a wrapper that runs the real (stamped) linker and then writes
+#    the per-build byte into e_ident[EI_OSABI] of the output executable.
+OSABI_OCT=$(printf '%03o' "$(cat /work/build/generated/elf_osabi.txt)")
+mkdir -p "${ROOT}/usr/libexec/encrypted-linux"
+cp "${ROOT}/usr/bin/ld" "${ROOT}/usr/libexec/encrypted-linux/ld.real"
+chmod 0755 "${ROOT}/usr/libexec/encrypted-linux/ld.real"
+for L in /usr/bin/ld /usr/x86_64-alpine-linux-musl/bin/ld /usr/x86_64-alpine-linux-musl/bin/ld.bfd; do
+    [ -e "${ROOT}${L}" ] || continue
+    rm -f "${ROOT}${L}"
+    cat > "${ROOT}${L}" <<WRAP
+#!/bin/busybox sh
+# encrypted-linux: real linker, then stamp the output executable with this
+# build's EI_OSABI byte so the kernel exec gate accepts it.
+/usr/libexec/encrypted-linux/ld.real "\$@" || exit \$?
+out=a.out; prev=; skip=0
+for a in "\$@"; do
+    [ "\$prev" = "-o" ] && out=\$a
+    case "\$a" in
+        -r|-Ur|--relocatable|-shared|--shared) skip=1;;
+        --output=*) out=\${a#--output=};;
+        -o?*) out=\${a#-o};;
+    esac
+    prev=\$a
+done
+[ "\$skip" = 1 ] && exit 0
+printf '\\${OSABI_OCT}' | /bin/busybox dd of="\$out" bs=1 seek=7 count=1 conv=notrunc 2>/dev/null
+WRAP
+    chmod 0755 "${ROOT}${L}"
+done
 
 cd "${ROOT}"
 find . -print0 | cpio --null -ov --format=newc 2>/dev/null \
