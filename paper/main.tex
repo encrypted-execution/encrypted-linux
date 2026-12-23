@@ -764,13 +764,15 @@ lexer accepts, transform the in-closure source to match, and
 stock source text --- an injected snippet, an \texttt{eval}'d
 payload, a dropped webshell --- no longer parses, for the same
 reason a stock binary no longer binds. Our reference
-implementation of this layer is scrambled-php \cite{ee_php}, a
-drop-in scrambled PHP 8.3 image: a Rust scrambler picks a
-per-build dialect and patches the Zend scanner (token IDs
-unchanged, parser untouched), and a token-aware transformer
-rewrites application source into that dialect. Four factors are
-demonstrated together: 69 keywords, 34 multi-character operators
-(\texttt{->}, \texttt{===}, \texttt{=>}, \texttt{\&\&}, \ldots),
+implementation of this layer is Encrypted Execution PHP
+\cite{ee_php}, a drop-in counterpart of the official
+\texttt{php:8.5-apache} image: by default every container generates
+its own dialect at first start, a Rust scrambler patches the Zend
+scanner with it (token IDs unchanged, parser untouched), and a
+token-aware transformer rewrites application source into that
+dialect. Four factors are demonstrated together: 72 keywords, 35
+multi-character operators (\texttt{->}, \texttt{===}, \texttt{=>},
+\texttt{\&\&}, the PHP 8.5 pipe \texttt{|>}, \ldots),
 16 single-character symbols including curly braces and parens,
 and the close tag \texttt{?>} --- vocabulary, operators, symbols,
 and a syntax element, not keywords alone. An earlier analysis
@@ -779,11 +781,15 @@ be a methodology artifact (permuting the single-character token
 class instead of renaming scanner rules), corrected in the
 repository. Constructs the Zend scanner/compiler recognizes by
 hard-coded C or literal-string checks stay literal by design:
-the \texttt{<?php} open tag, type casts, the \texttt{::class}
-magic constant, \texttt{->} inside simple string interpolation,
-and brackets \texttt{[ ]} (deferred). Encrypted WordPress
-\cite{ee_wordpress} repackages the same scrambler and transformer
-over \texttt{php:8.3-apache} with mysqli: the repository reports
+type casts, the \texttt{::class} magic constant, \texttt{->}
+inside simple string interpolation, and brackets \texttt{[ ]}
+(deferred). The \texttt{<?php} open tag, which the inline-HTML
+fast path recognizes in C, is scrambled as an opt-in: the scrambler
+patches that test so only the dialect's own tags open PHP, and a
+vanilla \texttt{<?php} is refused with a parse error and logged
+--- a honey trap on the entry point. Encrypted WordPress
+\cite{ee_wordpress} is built on the same \texttt{php:8.5-apache}
+image with mysqli: the repository reports
 a full unmodified WordPress 6.7 --- 1,249 PHP files transformed
 per boot, zero failures --- installing and serving front page,
 admin, and REST API under the full dialect, 8/8 checks across two
@@ -823,9 +829,8 @@ Zend engine is close to a textbook lex/yacc interpreter --- an re2c
 scanner feeding a bison grammar --- so every layer of the technique
 can be shown in one system: lexical renaming in the scanner, grammar
 and syntax changes (statement reordering, in progress and opt-in in
-the repository), entry-point traps (opt-in secret open tags, with
-vanilla \texttt{<?php} trapped and logged as a honey trap),
-per-instance dialects (each container generates its own), and
+the repository), entry-point traps (the opt-in open-tag trap
+above), per-instance dialects (one per container), and
 transformation of trusted code. Each has a counterpart in this paper:
 the lexical vocabulary in syscall numbers and the calling convention,
 the open-tag trap in the \texttt{EI\_OSABI} exec gate, per-container

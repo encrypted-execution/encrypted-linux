@@ -8,8 +8,18 @@ DOI [10.5281/zenodo.25435266](https://doi.org/10.5281/zenodo.25435266)
 (v1; v2 planned with bare-metal A/B benchmarks).
 License for the paper: CC BY 4.0.
 Companion preprints: Evasive Linux,
-DOI 10.5281/zenodo.25402888; gadget entropy (EnVisen),
-DOI 10.5281/zenodo.25428398.
+DOI 10.5281/zenodo.25402888 (concept DOI, latest version);
+gadget entropy (EnVisen), DOI 10.5281/zenodo.25428398.
+
+Revision after v1 (not yet on Zenodo; needs a new version of
+10.5281/zenodo.25435266): §"Beyond binary bindings: interpreted
+layers" now describes the PHP reference implementation as it is on
+`main` (PHP 8.5, per-container dialects by default, opt-in open-tag
+scrambling with a honey trap), adds a paragraph on why PHP (a
+near-textbook lex/yacc interpreter), how its layers map onto this
+paper's, and future work on per-site JavaScript scrambling in a
+Chrome fork; the Evasive Linux citation uses its concept DOI. The
+compiled PDF grows from 11 to 12 pages.
 
 Contents:
 - `main.tex`, `refs.bib` — paper source (12 pp.)
