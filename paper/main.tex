@@ -818,6 +818,26 @@ actually be moved (PHP's literal-form edge cases above are the
 shape of that negotiation), and per-runtime demonstrations
 beyond PHP remain future work.
 
+PHP is the reference implementation for a structural reason: the
+Zend engine is close to a textbook lex/yacc interpreter --- an re2c
+scanner feeding a bison grammar --- so every layer of the technique
+can be shown in one system: lexical renaming in the scanner, grammar
+and syntax changes (statement reordering, in progress and opt-in in
+the repository), entry-point traps (opt-in secret open tags, with
+vanilla \texttt{<?php} trapped and logged as a honey trap),
+per-instance dialects (each container generates its own), and
+transformation of trusted code. Each has a counterpart in this paper:
+the lexical vocabulary in syscall numbers and the calling convention,
+the open-tag trap in the \texttt{EI\_OSABI} exec gate, per-container
+dialects in per-build seeds, and the source transformer in the
+scrambled toolchain. The next runtime we intend to target is
+JavaScript, in a fork of the Chrome browser in which every website or
+JavaScript container is scrambled uniquely. The intended deployments
+are those in which the operator controls all the code:
+digital-sovereignty and embassy systems, and closed-loop systems such
+as point-of-sale terminals, banks, airline reservation systems and
+ATMs. This is future work; nothing in this paper evaluates it.
+
 \section{Related Work}
 \label{sec:related}
 

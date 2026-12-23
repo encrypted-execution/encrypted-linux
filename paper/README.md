@@ -12,7 +12,7 @@ DOI 10.5281/zenodo.25402889; gadget entropy (EnVisen),
 DOI 10.5281/zenodo.25428398.
 
 Contents:
-- `main.tex`, `refs.bib` — paper source (11 pp.)
+- `main.tex`, `refs.bib` — paper source (12 pp.)
 - `experiments/` — December 2026 bind-failure matrix and
   overhead runs: artifact sources (`hello.c`, `shim.c`, `rop.c`,
   `scraper.c`, `bench.c`) and raw QEMU logs for the stock,
