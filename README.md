@@ -270,6 +270,35 @@ under Docker's amd64 emulation and the VM boots under QEMU TCG; on a
 14-core M-series Mac the v2 chain above took ~15 min and
 `build-v3-image.sh` ~11 min. Use `gtimeout` (coreutils) for `timeout`.
 
+## Part of a family
+
+encrypted-linux is the ISA/ABI layer of a family of Encrypted Execution
+implementations that apply one idea at different layers: change the
+form that code must take, per deployment, so code written for the
+canonical form does not run.
+
+- [encrypted-execution/php](https://github.com/encrypted-execution/php#why-php-a-reference-implementation)
+  is the reference implementation at the language level. PHP was chosen
+  because the Zend engine is a near-textbook lex/yacc interpreter (re2c
+  scanner, bison grammar), which makes every layer of the technique easy
+  to show: lexical dialects, grammar/syntax changes, entry-point honey
+  traps, per-container dialects and transformation of trusted code.
+  Those layers map onto this repository's: syscall numbers and calling
+  conventions (the vocabulary), the ELF `EI_OSABI` exec gate (the entry
+  point), per-build seeds (the per-instance dialect), and the scrambled
+  toolchain (the transformation of trusted code).
+- This repository applies it at build time to the kernel/userspace ABI
+  and the toolchain.
+- [evasive-linux](https://github.com/encrypted-execution/evasive-linux)
+  applies it to kernel code layout at runtime (continuous
+  re-randomisation via livepatch, with honey traps).
+
+Future work takes it to JavaScript: a Chrome fork in which every
+website or JavaScript container runs its own scrambled dialect, aimed
+at digital-sovereignty and embassy deployments and at closed-loop
+systems such as point-of-sale terminals, banks, airline reservation
+systems and ATMs.
+
 ## Repository layout
 
 ```
