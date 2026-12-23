@@ -765,14 +765,16 @@ stock source text --- an injected snippet, an \texttt{eval}'d
 payload, a dropped webshell --- no longer parses, for the same
 reason a stock binary no longer binds. Our reference
 implementation of this layer is Encrypted Execution PHP
-\cite{ee_php}, a drop-in counterpart of the official
-\texttt{php:8.5-apache} image: by default every container generates
-its own dialect at first start, a Rust scrambler patches the Zend
-scanner with it (token IDs unchanged, parser untouched), and a
-token-aware transformer rewrites application source into that
-dialect. Four factors are demonstrated together: 72 keywords, 35
-multi-character operators (\texttt{->}, \texttt{===}, \texttt{=>},
-\texttt{\&\&}, the PHP 8.5 pipe \texttt{|>}, \ldots),
+\cite{ee_php}, \texttt{ghcr.io/encrypted-execution/php:8.5-apache}:
+a drop-in counterpart of the official \texttt{php:8.5-apache} image
+(PHP 8.5, Apache \texttt{mod\_php}). By default every container
+generates its own dialect at first start: a Rust scrambler patches
+the Zend scanner (token IDs unchanged, parser untouched) and the
+scanner is recompiled into the CLI and the Apache module, and a
+token-aware transformer rewrites a copy of the application into
+that dialect. Four factors are demonstrated together: 72 keywords,
+35 multi-character operators (\texttt{->}, \texttt{===},
+\texttt{=>}, \texttt{\&\&}, the PHP 8.5 pipe \texttt{|>}, \ldots),
 16 single-character symbols including curly braces and parens,
 and the close tag \texttt{?>} --- vocabulary, operators, symbols,
 and a syntax element, not keywords alone. An earlier analysis
@@ -780,26 +782,27 @@ concluded symbol scrambling was infeasible in PHP; that proved to
 be a methodology artifact (permuting the single-character token
 class instead of renaming scanner rules), corrected in the
 repository. Constructs the Zend scanner/compiler recognizes by
-hard-coded C or literal-string checks stay literal by design:
-type casts, the \texttt{::class} magic constant, \texttt{->}
-inside simple string interpolation, and brackets \texttt{[ ]}
-(deferred). The \texttt{<?php} open tag, which the inline-HTML
-fast path recognizes in C, is scrambled as an opt-in: the scrambler
-patches that test so only the dialect's own tags open PHP, and a
-vanilla \texttt{<?php} is refused with a parse error and logged
---- a honey trap on the entry point. Encrypted WordPress
-\cite{ee_wordpress} is built on the same \texttt{php:8.5-apache}
-image with mysqli: the repository reports
-a full unmodified WordPress 6.7 --- 1,249 PHP files transformed
-per boot, zero failures --- installing and serving front page,
-admin, and REST API under the full dialect, 8/8 checks across two
-independent seeds, with vanilla PHP dropped into the scrambled
-docroot rejected at parse time. We inspected the code, test
-scripts, and results at the December 2026 heads and verified the
-transformer directly (scrambled output rejected by stock PHP);
-the containerized WordPress run itself is repository-reported,
-not independently rerun here. No plugin-specific test is
-included.
+hard-coded C or literal-string checks stay literal: type casts and
+every token of a simple string interpolation; keywords used as
+names (\texttt{Foo::class}) are emitted literally, and brackets
+\texttt{[ ]} are not renamed. The \texttt{<?php} open tag, which
+the inline-HTML fast path recognizes in C, is scrambled as an
+opt-in: the scrambler patches that test so only the dialect's own
+tags open PHP, and a vanilla \texttt{<?php} is refused with a parse
+error and logged --- a honey trap on the entry point. Encrypted
+WordPress \cite{ee_wordpress},
+\texttt{ghcr.io/encrypted-execution/wordpress:php8.5-apache}, is
+upstream's \texttt{wordpress:php8.5-apache} (WordPress 7.2) built on
+that image. Its CI, on amd64 and arm64, reports more than 1,000
+files transformed with zero failures; the installer, front page,
+posts, REST API and admin dashboard serving under the dialect; a
+plugin activating and running; vanilla PHP planted in the docroot,
+\texttt{uploads/}, \texttt{mu-plugins/} and the active theme never
+executing; a payload transformed for one container rejected by
+another; and the whole suite repeated with the open-tag trap
+enabled, against an unscrambled control in which every planted
+probe runs. These WordPress results are repository-reported, not
+independently rerun here.
 
 The argument for generality is structural, and we state it as
 argument, not measurement. An interpreter is a binding surface

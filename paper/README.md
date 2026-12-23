@@ -15,7 +15,8 @@ Revision after v1 (not yet on Zenodo; needs a new version of
 10.5281/zenodo.25435266): §"Beyond binary bindings: interpreted
 layers" now describes the PHP reference implementation as it is on
 `main` (PHP 8.5, per-container dialects by default, opt-in open-tag
-scrambling with a honey trap), adds a paragraph on why PHP (a
+scrambling with a honey trap) and Encrypted WordPress as on its
+`main` (WordPress 7.2 on php8.5-apache, current CI claims), adds a paragraph on why PHP (a
 near-textbook lex/yacc interpreter), how its layers map onto this
 paper's, and future work on per-site JavaScript scrambling in a
 Chrome fork; the Evasive Linux citation uses its concept DOI. The
