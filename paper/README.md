@@ -8,7 +8,7 @@ DOI [10.5281/zenodo.25435266](https://doi.org/10.5281/zenodo.25435266)
 (v1; v2 planned with bare-metal A/B benchmarks).
 License for the paper: CC BY 4.0.
 Companion preprints: Evasive Linux,
-DOI 10.5281/zenodo.25402889; gadget entropy (EnVisen),
+DOI 10.5281/zenodo.25402888; gadget entropy (EnVisen),
 DOI 10.5281/zenodo.25428398.
 
 Contents:
