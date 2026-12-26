@@ -1,5 +1,22 @@
 # Research Dossier 06 — Dynamic Linking & Honest Threat Model
 
+> **Provenance/current-scope note (2026-12-26).** This is a design dossier,
+> not a current experiment report. Its ROP discussion is analytical; the one
+> archived ROP execution is separately marked external/unreproduced in
+> `../paper/main.tex`. Register permutation and symbol mangling are unit
+> demonstrations, not active v2/v3 image layers. Current dynamic-musl source
+> additionally checks `EI_OSABI` after a complete header read and before every
+> object mapping, including direct-loader, `DT_NEEDED`, `dlopen`, and fatal
+> `LD_PRELOAD` paths, with exact stamped positives and vanilla controls in
+> `scripts/test-closure.sh`. That byte is readable identity metadata, not
+> authorization: on v2 an exactly re-stamped stock dynamic musl binary is an
+> intended positive because it can use the same stock-GCC compatibility path.
+> Static/raw outsiders still face the independently scrambled syscall ABI.
+> Strict stock-host tests accept neither exit 0 nor missing-file evidence as
+> a negative success. Consult the CI run attached to a revision for actual
+> pass/fail status rather than treating this dossier's scenarios as current
+> execution evidence.
+
 ## 1. Dynamic linking on Linux — where mismatch can fail safely
 
 A `printf()` call from a dynamically-linked binary touches:
@@ -103,7 +120,8 @@ internal/static functions — they don't cross the ABI boundary.
   block. [Marlin](https://w3.cs.jmu.edu/kirkpams/papers/nss13-marlin.pdf),
   [Carlini & Wagner — "ROP is Still Dangerous"](https://people.eecs.berkeley.edu/~daw/papers/rop-usenix14.pdf).
 - **Reverse-engineering scrambled libc.** A motivated attacker with one
-  copy recovers the seed trivially. **Defense's strength is not secrecy
+  copy recovers the argument-register permutation by disassembly, without
+  needing to invert HMAC or recover its key. **Defense's strength is not secrecy
   but per-system uniqueness plus possession of the build toolchain.** Honest
   framing: closer to instruction-set randomization (Kc & Keromytis) and
   compiler-driven software diversity (Larsen et al. — "SoK: Automated
