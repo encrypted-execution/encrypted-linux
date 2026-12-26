@@ -32,13 +32,12 @@ def main() -> int:
     for path_s in sys.argv[1:]:
         path = Path(path_s)
         if not path.is_file():
-            print(f"  skip: {path} (not a file)", file=sys.stderr)
-            continue
+            print(f"  error: {path} (not a file)", file=sys.stderr)
+            return 1
         data = bytearray(path.read_bytes())
-        # ELF magic: \x7fELF (bytes 0-3). Sanity check.
-        if data[:4] != b"\x7fELF":
-            print(f"  skip: {path} (not ELF)", file=sys.stderr)
-            continue
+        if len(data) < 64 or data[:4] != b"\x7fELF":
+            print(f"  error: {path} (missing/truncated ELF identity evidence)", file=sys.stderr)
+            return 1
         old = data[7]
         data[7] = osabi
         path.write_bytes(bytes(data))

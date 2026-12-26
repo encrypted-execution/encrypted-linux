@@ -85,6 +85,11 @@ def patch_common_c():
         sys.exit("FATAL: couldn't locate do_syscall_x64 in common.c")
 
     new_body = '''
+\t/* A seccomp errno result or ptrace suppression must bypass dispatch.
+\t * do_syscall_64() also suppresses its ENOSYS fallback when nr == -1. */
+\tif (nr == -1)
+\t\treturn false;
+
 \t/* encrypted-linux overkill: full 64-bit regs->orig_ax, looked up
 \t * via binary search against a per-build sorted authorized table. */
 \t{

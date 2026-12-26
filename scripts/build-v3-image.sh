@@ -58,11 +58,14 @@ KERNEL_SRC=/opt/linux \
 GENERATED=/work/build/generated \
     python3 /work/scripts/apply-v3-kernel-patches.py
 
-# Install randstruct seed.
-cp /work/build/generated/randstruct.seed scripts/gcc-plugins/randstruct.seed
+# Linux 6.6.30 consumes this generated seed after mrproper, not the old
+# scripts/gcc-plugins/randstruct.seed pathname used by historical notes.
+make mrproper >/dev/null 2>&1 || true
+mkdir -p scripts/basic
+cp /work/build/generated/randstruct.seed scripts/basic/randstruct.seed
+cmp /work/build/generated/randstruct.seed scripts/basic/randstruct.seed
 
 # Kernel config.
-make mrproper >/dev/null 2>&1 || true
 make tinyconfig >/dev/null
 cat <<'KC' >> .config
 CONFIG_64BIT=y
@@ -71,6 +74,8 @@ CONFIG_BLK_DEV_INITRD=y
 CONFIG_RD_GZIP=y
 CONFIG_BINFMT_ELF=y
 CONFIG_BINFMT_SCRIPT=y
+CONFIG_SECCOMP=y
+CONFIG_SECCOMP_FILTER=y
 CONFIG_HAVE_GCC_PLUGINS=y
 CONFIG_GCC_PLUGINS=y
 CONFIG_GCC_PLUGIN_RANDSTRUCT=y
@@ -99,6 +104,12 @@ fi
 echo "=== Building bzImage ==="
 make -j$(nproc) bzImage 2>&1 | tail -3
 cp arch/x86/boot/bzImage /work/build/v3/bzImage
+mkdir -p /work/build/v3/randstruct
+cp .config /work/build/v3/randstruct/kernel.config
+cp scripts/basic/randstruct.seed /work/build/v3/randstruct/randstruct.seed
+test -s scripts/gcc-plugins/randomize_layout_seed.h
+cp scripts/gcc-plugins/randomize_layout_seed.h \
+    /work/build/v3/randstruct/randomize_layout_seed.h
 
 # Install kernel headers (with permuted errno + unistd).
 make INSTALL_HDR_PATH=/work/build/v3/sysroot/usr headers_install 2>&1 | tail -1
@@ -112,6 +123,8 @@ cd /opt/musl
 MUSL_SRC=/opt/musl \
 UNISTD_SEEDED=/work/build/generated/asm/unistd_seeded.h \
     python3 /work/scripts/patch-musl-overkill.py
+MUSL_SRC=/opt/musl GENERATED=/work/build/generated \
+    python3 /work/scripts/patch-musl-loader-closure.py
 
 # Apply v3 errno patch.
 MUSL_SRC=/opt/musl \

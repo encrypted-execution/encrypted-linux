@@ -20,6 +20,8 @@ cd /opt/musl
 MUSL_SRC=/opt/musl \
 UNISTD_SEEDED=/work/build/generated/asm/unistd_seeded.h \
     python3 /work/scripts/patch-musl-overkill.py
+MUSL_SRC=/opt/musl GENERATED=/work/build/generated \
+    python3 /work/scripts/patch-musl-loader-closure.py
 
 # Rebuild WITH shared.
 make distclean >/dev/null 2>&1 || true

@@ -166,13 +166,14 @@ for L in /usr/bin/ld /usr/x86_64-alpine-linux-musl/bin/ld /usr/x86_64-alpine-lin
     cat > "${ROOT}${L}" <<WRAP
 #!/bin/busybox sh
 # encrypted-linux: real linker, then stamp the output executable with this
-# build's EI_OSABI byte so the kernel exec gate accepts it.
+# build's EI_OSABI byte so exec and every ldso object-map gate accept it.
+# Shared libraries must be stamped as well; only relocatable links are skipped.
 /usr/libexec/encrypted-linux/ld.real "\$@" || exit \$?
 out=a.out; prev=; skip=0
 for a in "\$@"; do
     [ "\$prev" = "-o" ] && out=\$a
     case "\$a" in
-        -r|-Ur|--relocatable|-shared|--shared) skip=1;;
+        -r|-Ur|--relocatable) skip=1;;
         --output=*) out=\${a#--output=};;
         -o?*) out=\${a#-o};;
     esac

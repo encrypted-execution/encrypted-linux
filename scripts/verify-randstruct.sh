@@ -1,51 +1,58 @@
 #!/usr/bin/env bash
-#
-# scripts/verify-randstruct.sh — verify the overkill kernel was built
-# with CONFIG_RANDSTRUCT_FULL=y, using our deterministic seed.
-#
-# License: Apache-2.0
-
-set -eu
+# Verify current Linux 6.6.30 randstruct evidence and, by default, run the
+# strict protected/vanilla closure test against the corresponding full image.
+set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${REPO_ROOT}"
-
-CYAN=$'\033[1;36m'
-GREEN=$'\033[1;32m'
-RESET=$'\033[0m'
-
-echo "${CYAN}=== Randstruct seed (HMAC-derived from master) ===${RESET}"
-test -f build/generated/randstruct.seed && \
-    head -c 32 build/generated/randstruct.seed && echo "..." || \
-    { echo "missing seed — run scripts/gen-randstruct-seed.py"; exit 1; }
-
-echo
-echo "${CYAN}=== Build log evidence ===${RESET}"
-if grep -E "^CONFIG_(GCC_PLUGINS|RANDSTRUCT|GCC_PLUGIN_RANDSTRUCT)" \
-       build/overkill-randstruct2.log 2>/dev/null | head -6 | sed 's/^/  /'; then
-    :
-else
-    echo "  (no build log found; check build/overkill-randstruct*.log)"
+BOOT=1
+if [ "${1:-}" = "--no-boot" ]; then BOOT=0; elif [ $# -ne 0 ]; then
+    echo "usage: $0 [--no-boot]" >&2; exit 2
 fi
 
-echo
-echo "${CYAN}=== bzImage was built with the randstruct plugin ===${RESET}"
-if [ -f build/overkill/bzImage ]; then
-    sz=$(stat -f '%z' build/overkill/bzImage 2>/dev/null || \
-         stat -c '%s' build/overkill/bzImage 2>/dev/null)
-    echo "  build/overkill/bzImage: ${sz} bytes"
+E=build/overkill/randstruct
+for f in build/generated/randstruct.seed \
+         "$E/randstruct.seed" "$E/kernel.config" \
+         "$E/randomize_layout_seed.h" \
+         "$E/kernel-fork.first.o" "$E/kernel-fork.second.o"; do
+    test -s "$f" || { echo "missing current randstruct artifact: $f" >&2; exit 1; }
+done
+
+python3 - "$E" <<'PY'
+import hashlib
+import re
+import sys
+from pathlib import Path
+root = Path('build')
+e = Path(sys.argv[1])
+master_derived = (root/'generated/randstruct.seed').read_text(encoding='ascii')
+installed = (e/'randstruct.seed').read_text(encoding='ascii')
+assert master_derived == installed
+assert re.fullmatch(r'[0-9a-f]{64}\n', installed)
+config = (e/'kernel.config').read_text()
+for required in ('CONFIG_GCC_PLUGINS=y', 'CONFIG_GCC_PLUGIN_RANDSTRUCT=y',
+                 'CONFIG_RANDSTRUCT_FULL=y'):
+    assert required in config.splitlines(), f'missing {required}'
+assert 'CONFIG_RANDSTRUCT_NONE=y' not in config.splitlines()
+header = (e/'randomize_layout_seed.h').read_text()
+assert f'const char *randstruct_seed = "{installed.strip()}";' in header
+first = (e/'kernel-fork.first.o').read_bytes()
+second = (e/'kernel-fork.second.o').read_bytes()
+assert first == second, 'same-seed kernel/fork.o rebuild differs'
+assert first[:4] == b'\x7fELF', 'reproduction artifact is not an ELF object'
+print('RANDSTRUCT_EMBEDDED_SEED: PASS (scripts/basic input == randomize_layout_seed.h)')
+print(f'RANDSTRUCT_CONFIG: PASS (FULL; kernel.config sha256={hashlib.sha256(config.encode()).hexdigest()})')
+print(f'RANDSTRUCT_LAYOUT_REPRODUCIBLE: PASS (kernel/fork.o sha256={hashlib.sha256(first).hexdigest()})')
+PY
+
+if [ "$BOOT" = 1 ]; then
+    for f in build/overkill/bzImage build/overkill/rootfs-gcc.cpio.gz \
+             build/overkill/sysroot/usr/bin/musl-gcc; do
+        test -e "$f" || { echo "missing strict-closure input: $f" >&2; exit 1; }
+    done
+    bash scripts/test-closure.sh \
+        --kernel build/overkill/bzImage \
+        --initrd build/overkill/rootfs-gcc.cpio.gz \
+        --sysroot build/overkill/sysroot \
+        --stamp --in-vm-gcc \
+        --marker "hello from encrypted-linux OVERKILL"
 fi
-
-echo
-echo "${CYAN}=== Confirm both defenses still operate (boot test) ===${RESET}"
-gtimeout 60 qemu-system-x86_64 -m 4G \
-    -kernel build/overkill/bzImage \
-    -initrd build/overkill/rootfs-gcc.cpio.gz \
-    -append "console=ttyS0 panic=2 loglevel=3 el_demo=auto" \
-    -nographic -no-reboot -accel tcg 2>&1 | \
-    grep -aE "hello from|compile OK|compiled INSIDE|panic|exit" | head -10 | sed 's/^/  /'
-
-echo
-echo "${GREEN}Defenses now stacked in this kernel:${RESET}"
-echo "  1. 64-bit overkill syscall numbers (HMAC-SHA256)"
-echo "  2. Randomized struct layouts (Fisher-Yates via GCC plugin)"
-echo "  Both seeded deterministically from ./seed via separate HMAC labels."
