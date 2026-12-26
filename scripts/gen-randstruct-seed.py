@@ -6,9 +6,14 @@ per encrypted-linux build.
 
 Linux 6.6.30 reads the seed from
     scripts/basic/randstruct.seed
-after mrproper, and embeds it in scripts/gcc-plugins/randomize_layout_seed.h.
-The file contains all 64 hexadecimal characters derived via
-    HMAC-SHA256(master, "kernel.randstruct")
+and embeds it in scripts/gcc-plugins/randomize_layout_seed.h.
+The decoded-raw-32-byte master-derived label is deliberately versioned:
+    HMAC-SHA256(master, "kernel.randstruct.v2")
+
+The first reference label/kernel.randstruct produced a startup triple fault
+with the x86_64 PoC kernel. That exact seed is incompatible evidence, not a
+layout to ship. v2 is a derived alternative, not a hardcoded binary output;
+CI still has to boot every resulting layout.
 
 Reusing our existing seed_lib.derive labels would conflict with the
 syscall path, so we use a fresh label.
@@ -24,7 +29,7 @@ sys.path.insert(0, str(HERE))
 import seed_lib  # noqa: E402
 
 def derive_randstruct(master: bytes) -> str:
-    return seed_lib.derive("kernel.randstruct", seed=master)
+    return seed_lib.derive("kernel.randstruct.v2", seed=master)
 
 
 def main() -> int:

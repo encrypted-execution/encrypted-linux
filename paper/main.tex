@@ -202,7 +202,7 @@ farm are out of scope.
 
 A single file, \texttt{seed}, holds 256 bits. Every scrambling
 layer derives its permutation via HMAC-SHA256 under a distinct
-label (\texttt{syscall.numbers}, \texttt{kernel.randstruct},
+label (\texttt{syscall.numbers}, \texttt{kernel.randstruct.v2},
 \texttt{user.abi}, \texttt{kernel.errno}, \texttt{elf.osabi},
 \texttt{kernel.proc\_schema}, \ldots), so layers are
 cryptographically separated but operationally one secret: replace
@@ -213,7 +213,13 @@ functions of the seed and explicit inputs. Complete-image byte
 reproducibility additionally requires identical toolchains, packages,
 paths, and build environments; we do not infer it from seed equality.
 The retained evidence includes repeat generator comparisons and a
-same-seed byte-identical \texttt{kernel/fork.o} rebuild.
+same-seed byte-identical \texttt{kernel/fork.o} rebuild. Determinism alone,
+however, does not make every sampled layout safe: the original unversioned
+\texttt{kernel.randstruct} reference value produced an early-startup fault in
+local x86\_64 testing, whereas the current v2 derivation boots under full
+randstruct. Each resulting image therefore also requires runtime boot and
+closure verification rather than accepting a seed merely because it is
+reproducible.
 
 The seed is consumed only at build time. No shipped binary
 consults it at runtime; the permutations are baked into code,

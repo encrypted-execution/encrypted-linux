@@ -39,7 +39,7 @@ from pathlib import Path
 # typos silently producing a bogus sub-seed in downstream tooling.
 KNOWN_LABELS = frozenset({
     "user.abi", "kernel.abi", "syscall.numbers", "kernel.randstruct",
-    "kernel.errno", "kernel.proc_schema", "elf.osabi",
+    "kernel.randstruct.v2", "kernel.errno", "kernel.proc_schema", "elf.osabi",
 })
 
 
@@ -128,7 +128,7 @@ def _selftest() -> None:
         "user.abi": "8b02c239d524581a864f074c7f141e10d9763056dc4cc3de8a6239cb22fe4d96",
         "kernel.abi": "b434e7f30b33057fc559d25d13a13f1620935b3b22bba28617d901bd27216553",
         "syscall.numbers": "7c509911e21d267fb27eb7158d56f8e94d780f79cf0d9876e23e12cb41a3f4b3",
-        "kernel.randstruct": "2443fe17c5ae395b6e0496d749d4047a191718c292438c379897cc48df0dbc1c",
+        "kernel.randstruct.v2": "8f586877f520ff44f0c745696bda93a3165776a47020407c8b80131216347a3c",
         "kernel.errno": "79cc15c842c07a15d19916fa9a5d3faec6e038a2341f4149cf79b84ff40de419",
         "kernel.proc_schema": "4d5ee069ad299dcbe12063e40b2731fd8cfd5a59b23763a30c91db3b0614b60e",
         "elf.osabi": "d0a90e5e9619e4df9db7a412f4299d2a10e3a1b002c2e46d4174418e98c7aee6",
