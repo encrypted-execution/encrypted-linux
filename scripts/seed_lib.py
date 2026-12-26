@@ -19,12 +19,11 @@
 #   companion scripts/seed-lib.sh (Engineer A's track).
 # ============================================================
 #
-# Cross-compatibility with scripts/seed-lib.sh:
-#   This module treats the contents of the seed file (a 64-char hex
-#   string) as the *literal byte string* keying HMAC, identical to
-#   `openssl dgst -sha256 -mac HMAC -macopt key:<hex-string>`. The
-#   hex is NOT unhexed before use. Engineer A's bash script must
-#   agree on this point.
+# Cross-compatibility with scripts/seed-lib.sh and the GCC code:
+#   The 64-character seed file encodes a 32-byte key. EVERY HMAC key in
+#   every implementation is the raw decoded byte string, including a
+#   derived 64-hex sub-seed used as the key for a later HMAC. The hex
+#   text is never itself used as HMAC key material.
 #
 # Resolution of the seed file:
 #   1. ${ENCRYPTED_LINUX_SEED_FILE} if set.
@@ -38,7 +37,10 @@ from pathlib import Path
 
 # Known labels. Anything outside this set is rejected to prevent
 # typos silently producing a bogus sub-seed in downstream tooling.
-KNOWN_LABELS = frozenset({"user.abi", "kernel.abi", "syscall.numbers"})
+KNOWN_LABELS = frozenset({
+    "user.abi", "kernel.abi", "syscall.numbers", "kernel.randstruct",
+    "kernel.errno", "kernel.proc_schema", "elf.osabi",
+})
 
 
 def _repo_root() -> Path:
@@ -62,9 +64,8 @@ def seed_path() -> Path:
 
 def read_seed() -> bytes:
     """
-    Read the seed file and return its content as bytes (stripped of
-    surrounding whitespace including trailing newline). Validates the
-    seed is exactly 64 hex characters (256 bits).
+    Read the seed file, validate its 64 hexadecimal characters, and
+    return the decoded 32 bytes used directly as HMAC key material.
     """
     p = seed_path()
     raw = p.read_text(encoding="ascii").strip()
@@ -72,13 +73,32 @@ def read_seed() -> bytes:
         raise ValueError(
             f"seed file {p}: expected 64 hex chars, got {len(raw)}"
         )
-    # Validate hex without consuming the bytes -- we still HMAC against
-    # the ASCII representation.
     try:
-        int(raw, 16)
+        return bytes.fromhex(raw)
     except ValueError as e:
         raise ValueError(f"seed file {p}: not valid hex: {e}") from e
-    return raw.encode("ascii")
+
+
+def decode_key_hex(value: str) -> bytes:
+    """Decode exactly 64 hexadecimal characters into a 32-byte HMAC key."""
+    text = value.strip()
+    if len(text) != 64:
+        raise ValueError(f"HMAC key must be 64 hex chars, got {len(text)}")
+    try:
+        key = bytes.fromhex(text)
+    except ValueError as e:
+        raise ValueError(f"HMAC key is not valid hex: {e}") from e
+    if len(key) != 32:
+        raise ValueError("HMAC key must decode to exactly 32 bytes")
+    return key
+
+
+def hmac_hex(key: bytes, message: str | bytes) -> str:
+    """HMAC-SHA256 of an ASCII label or bytes with an already-decoded key."""
+    if len(key) != 32:
+        raise ValueError(f"HMAC key must be 32 raw bytes, got {len(key)}")
+    data = message.encode("ascii") if isinstance(message, str) else message
+    return hmac.new(key, data, hashlib.sha256).hexdigest()
 
 
 def derive(label: str, seed: bytes | None = None) -> str:
@@ -97,28 +117,28 @@ def derive(label: str, seed: bytes | None = None) -> str:
         )
     if seed is None:
         seed = read_seed()
-    return hmac.new(seed, label.encode("ascii"), hashlib.sha256).hexdigest()
+    return hmac_hex(seed, label)
 
 
 def _selftest() -> None:
-    """
-    Self-test. Asserts a hand-computed vector for the PoC seed
-    documented in SEED.md.
-
-    Vector pre-computed via:
-        hmac.new(
-            b'7f3da98edf5ba694c25fd3405776c0414f3815d448cbca81cae75b9213006392',
-            b'user.abi',
-            hashlib.sha256,
-        ).hexdigest()
-    """
-    seed = b"7f3da98edf5ba694c25fd3405776c0414f3815d448cbca81cae75b9213006392"
-    expected = "8534268856bb281279586737ad7962c45820c9a39893852e925fab85d5d794d9"
-    got = derive("user.abi", seed=seed)
-    if got != expected:
-        raise AssertionError(
-            f"seed-lib self-test FAILED\n  expected: {expected}\n  got:      {got}"
-        )
+    """Known-answer vectors for the decoded PoC seed documented in SEED.md."""
+    seed = decode_key_hex(
+        "7f3da98edf5ba694c25fd3405776c0414f3815d448cbca81cae75b9213006392")
+    expected = {
+        "user.abi": "8b02c239d524581a864f074c7f141e10d9763056dc4cc3de8a6239cb22fe4d96",
+        "kernel.abi": "b434e7f30b33057fc559d25d13a13f1620935b3b22bba28617d901bd27216553",
+        "syscall.numbers": "7c509911e21d267fb27eb7158d56f8e94d780f79cf0d9876e23e12cb41a3f4b3",
+        "kernel.randstruct": "2443fe17c5ae395b6e0496d749d4047a191718c292438c379897cc48df0dbc1c",
+        "kernel.errno": "79cc15c842c07a15d19916fa9a5d3faec6e038a2341f4149cf79b84ff40de419",
+        "kernel.proc_schema": "4d5ee069ad299dcbe12063e40b2731fd8cfd5a59b23763a30c91db3b0614b60e",
+        "elf.osabi": "d0a90e5e9619e4df9db7a412f4299d2a10e3a1b002c2e46d4174418e98c7aee6",
+    }
+    for label, want in expected.items():
+        got = derive(label, seed=seed)
+        if got != want:
+            raise AssertionError(
+                f"seed-lib self-test FAILED for {label}\n"
+                f"  expected: {want}\n  got:      {got}")
 
 
 def _usage() -> int:

@@ -29,6 +29,7 @@ License: Apache-2.0
 """
 from __future__ import annotations
 import argparse
+import hashlib
 import importlib.util
 import os
 import sys
@@ -60,21 +61,18 @@ def main() -> int:
 
     # Resolve seed.
     if args.seed:
-        seed_bytes = args.seed.strip().encode("ascii")
+        seed_bytes = seed_lib.decode_key_hex(args.seed)
     elif "ENCRYPTED_LINUX_SEED" in os.environ:
-        seed_bytes = os.environ["ENCRYPTED_LINUX_SEED"].strip().encode("ascii")
+        seed_bytes = seed_lib.decode_key_hex(os.environ["ENCRYPTED_LINUX_SEED"])
     else:
         seed_bytes = seed_lib.read_seed()
 
-    if len(seed_bytes) != 64:
-        sys.exit(f"seed must be 64 hex chars, got {len(seed_bytes)}")
+    if len(seed_bytes) != 32:
+        sys.exit(f"seed must decode to 32 bytes, got {len(seed_bytes)}")
 
     syscall_seed_hex = seed_lib.derive("syscall.numbers", seed=seed_bytes)
-    # Match gen-unistd-seeded.py's convention: encode the hex string as
-    # ASCII for the HMAC key, NOT the decoded raw bytes. This keeps the
-    # kernel's syscall_64.tbl numbering identical to userspace's
-    # unistd_seeded.h numbering.
-    syscall_seed = syscall_seed_hex.encode("ascii")
+    # Layered HMAC keys are raw decoded bytes in every implementation.
+    syscall_seed = seed_lib.decode_key_hex(syscall_seed_hex)
 
     # Parse the upstream table.
     entries = gus.parse_syscall_tbl(Path(args.input))
@@ -90,7 +88,7 @@ def main() -> int:
     out_lines = [
         "#",
         "# encrypted-linux: PERMUTED 64-bit syscall numbers",
-        f"# Master seed (first 16 hex): {seed_bytes.decode()[:16]}...",
+        f"# Master seed SHA-256 (first 16 hex): {hashlib.sha256(seed_bytes).hexdigest()[:16]}...",
         f"# Permutation seed (first 16 hex): {syscall_seed_hex[:16]}...",
         f"# Renumbered entries: {len(canon_to_new)} (load factor: {stats['load_factor']})",
         f"# Linear-probe collisions: {stats['collisions']} (max probes: {stats['max_probes']})",

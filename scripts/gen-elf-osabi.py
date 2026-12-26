@@ -35,7 +35,7 @@ OUT = HERE.parent / "build" / "generated"
 def derive_osabi(master: bytes) -> int:
     """HMAC-SHA256(master, "elf.osabi")[0] mapped into 64..255 range
     (avoiding assigned values 0..63)."""
-    h = hmac.new(master, b"elf.osabi", hashlib.sha256).digest()
+    h = bytes.fromhex(seed_lib.derive("elf.osabi", seed=master))
     return 64 + (h[0] % (256 - 64))
 
 

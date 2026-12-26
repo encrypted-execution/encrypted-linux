@@ -74,7 +74,7 @@ CANONICAL_ERRNO = {
 def derive_errno_seed(master_seed: bytes) -> bytes:
     """HMAC-SHA256(master, "kernel.errno") — fresh label for errno
     permutation, independent of other seed labels."""
-    return hmac.new(master_seed, b"kernel.errno", hashlib.sha256).digest()
+    return bytes.fromhex(seed_lib.derive("kernel.errno", seed=master_seed))
 
 
 def permute(canonical: dict[str, int], seed: bytes) -> dict[str, int]:

@@ -331,7 +331,7 @@ def main() -> int:
     # Derive seed and SYSCALL_SEED.
     seed_bytes = seed_lib.read_seed()
     syscall_seed_hex = seed_lib.derive("syscall.numbers", seed=seed_bytes)
-    syscall_seed = syscall_seed_hex.encode("ascii")
+    syscall_seed = seed_lib.decode_key_hex(syscall_seed_hex)
     seed_hash_short = _seed_hash_short(seed_bytes)
 
     slot_map, stats = renumber(native, syscall_seed)
