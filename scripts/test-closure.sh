@@ -324,8 +324,8 @@ fi
             ldso-stamped) cmd='/lib/ld-musl-x86_64.so.1 /bin/closure-dyn';;
             dlopen-unstamped) cmd='/bin/closure-dlopen-main /bin/libpayload-unstamped.so';;
             dlopen-stamped) cmd='/bin/closure-dlopen-main /bin/libpayload-stamped.so';;
-            preload-unstamped) cmd='LD_PRELOAD=/bin/libpreload-unstamped.so /bin/closure-dyn';;
-            preload-stamped) cmd='LD_PRELOAD=/bin/libpreload-stamped.so /bin/closure-dyn';;
+            preload-unstamped) cmd='/bin/busybox env LD_PRELOAD=/bin/libpreload-unstamped.so /bin/closure-dyn';;
+            preload-stamped) cmd='/bin/busybox env LD_PRELOAD=/bin/libpreload-stamped.so /bin/closure-dyn';;
         esac
         echo "/bin/busybox timeout 10 ${cmd}; echo \"  -> ${b} exit \$?\""
     done
