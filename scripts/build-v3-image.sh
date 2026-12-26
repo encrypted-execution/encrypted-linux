@@ -58,12 +58,10 @@ KERNEL_SRC=/opt/linux \
 GENERATED=/work/build/generated \
     python3 /work/scripts/apply-v3-kernel-patches.py
 
-# Linux 6.6.30 consumes this generated seed after mrproper, not the old
-# scripts/gcc-plugins/randstruct.seed pathname used by historical notes.
+# Linux 6.6.30 consumes scripts/basic/randstruct.seed. Configuration and
+# Kbuild preparation happen first; the deterministic seed is installed just
+# before the real build so the forced generator cannot replace it.
 make mrproper >/dev/null 2>&1 || true
-mkdir -p scripts/basic
-cp /work/build/generated/randstruct.seed scripts/basic/randstruct.seed
-cmp /work/build/generated/randstruct.seed scripts/basic/randstruct.seed
 
 # Kernel config.
 make tinyconfig >/dev/null
@@ -101,9 +99,19 @@ if ! grep -q "^CONFIG_RANDSTRUCT_FULL=y" .config; then
     yes "" | make oldconfig >/dev/null 2>&1
 fi
 
+# Kbuild's forced randstruct rule initially generates its own seed. Complete
+# preparation first, then replace the actual input and rebuild only the header
+# derived from it. A later cmp below proves the input was not overwritten.
+make prepare >/dev/null
+mkdir -p scripts/basic
+cp /work/build/generated/randstruct.seed scripts/basic/randstruct.seed
+cmp /work/build/generated/randstruct.seed scripts/basic/randstruct.seed
+rm -f scripts/gcc-plugins/randomize_layout_seed.h
+
 echo "=== Building bzImage ==="
 make -j$(nproc) bzImage 2>&1 | tail -3
 cp arch/x86/boot/bzImage /work/build/v3/bzImage
+cmp /work/build/generated/randstruct.seed scripts/basic/randstruct.seed
 mkdir -p /work/build/v3/randstruct
 cp .config /work/build/v3/randstruct/kernel.config
 cp scripts/basic/randstruct.seed /work/build/v3/randstruct/randstruct.seed

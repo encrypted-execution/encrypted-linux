@@ -63,14 +63,9 @@ KERNEL_SRC=/opt/linux GENERATED=/work/build/generated V3_PATCHES=osabi \
     python3 /work/scripts/apply-v3-kernel-patches.py
 
 # Linux 6.6.30 consumes scripts/basic/randstruct.seed. mrproper removes
-# that generated path, so installation MUST happen after mrproper and before
-# any config/build rule generates randomize_layout_seed.h.
+# that generated path, so configuration and Kbuild preparation happen first;
+# the deterministic seed is installed immediately before the real build below.
 make mrproper >/dev/null 2>&1 || make distclean >/dev/null 2>&1 || true
-echo "=== Install randstruct seed at the Linux 6.6.30 input path ==="
-mkdir -p scripts/basic
-cp /work/build/generated/randstruct.seed scripts/basic/randstruct.seed
-cmp /work/build/generated/randstruct.seed scripts/basic/randstruct.seed
-echo "  installed $(sha256sum scripts/basic/randstruct.seed | awk '{print $1}')"
 
 # Standard kernel config (tinyconfig + serial/init essentials, same as before).
 make tinyconfig >/dev/null
@@ -111,9 +106,21 @@ if ! grep -q "^CONFIG_RANDSTRUCT_FULL=y" .config; then
 fi
 echo "Effective randstruct config:"
 grep -E "^CONFIG_(GCC_PLUGIN|RANDSTRUCT)" .config | head -6
+
+# scripts/basic/Makefile has a FORCE rule that initially generates a random
+# seed when no .cmd record exists. Let `make prepare` finish that housekeeping
+# FIRST; replacing the input afterwards makes if_changed retain our seed while
+# the dependent randomize_layout_seed.h is rebuilt from it.
+make prepare >/dev/null
+cp /work/build/generated/randstruct.seed scripts/basic/randstruct.seed
+cmp /work/build/generated/randstruct.seed scripts/basic/randstruct.seed
+rm -f scripts/gcc-plugins/randomize_layout_seed.h
+echo "  master-derived randstruct input retained $(sha256sum scripts/basic/randstruct.seed | awk '{print $1}')"
+
 echo "=== Building bzImage ==="
 make -j$(nproc) bzImage 2>&1 | tail -3
 cp arch/x86/boot/bzImage /work/build/overkill/bzImage
+cmp /work/build/generated/randstruct.seed scripts/basic/randstruct.seed
 
 # Preserve current randstruct evidence and demonstrate layout-artifact
 # reproducibility using an actual seeded translation unit, not grep|head.

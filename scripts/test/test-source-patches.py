@@ -118,12 +118,26 @@ def test_musl_required_counts(tmp: Path) -> None:
     run("patch-musl-overkill.py", {"MUSL_SRC": str(src), "UNISTD_SEEDED": str(numbers)}, expect=1)
     print("PASS musl overkill upgrade: missing mappings/required rewrite counts fail")
 
+def test_randstruct_input_order() -> None:
+    for name in ("build-overkill-image.sh", "build-v3-image.sh"):
+        text = (SCRIPTS / name).read_text()
+        clean = text.index("make mrproper")
+        prep = text.index("make prepare", clean)
+        install = text.index("cp /work/build/generated/randstruct.seed scripts/basic/randstruct.seed", prep)
+        build = text.index("make -j$(nproc) bzImage", install)
+        verify = text.index("cmp /work/build/generated/randstruct.seed scripts/basic/randstruct.seed", build)
+        header_reset = text.index("rm -f scripts/gcc-plugins/randomize_layout_seed.h", install)
+        assert clean < prep < install < header_reset < build < verify, name
+        print(f"PASS {name}: forced seed generation precedes deterministic install; build output is verified")
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as raw:
         tmp = Path(raw)
         test_loader(tmp / "loader")
         test_kernel(tmp / "kernel")
         test_musl_required_counts(tmp / "musl")
+    test_randstruct_input_order()
     print("PASS all focused source-patch tests")
 
 if __name__ == "__main__":
