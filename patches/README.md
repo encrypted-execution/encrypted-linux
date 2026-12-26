@@ -9,7 +9,7 @@ patching the GCC source tree. Cheap, demo-able today.
 
 | Directory | Phase | Status | Notes |
 |---|---|---|---|
-| `gcc-plugin-scramble-mangle/` | A2 (mangling) | **shipped** | Compile-time symbol mangling, byte-identical output to `scripts/scramble-mangle.sh`. ~150 LOC C++. |
+| `gcc-plugin-scramble-mangle/` | A2 (mangling) | **integrated in unit demos** | Functions and externally visible variables get the same deterministic names as `scripts/scramble-mangle.sh`; both reject duplicate 32-bit tags and full-destination collisions. |
 
 ## Source patches
 
@@ -22,6 +22,22 @@ patching the GCC source tree. Cheap, demo-able today.
 | `kernel-modversions-seed.patch` | Linux 6.x | B4 (one-liner) | not started |
 | `kernel-binfmt-elf-note.patch` | Linux 6.x | A6 (loader check) | not started |
 | `kernel-syscall-seeded.patch` | Linux 6.x | B1+B3 | not started |
+
+The rows marked "not started" describe historical planning, not current
+integration. The active kernel, musl, and ELF changes are source-rewriting
+scripts rather than standalone `.patch` files:
+
+| Active integration | Upstream target | Purpose |
+|---|---|---|
+| `scripts/apply-kernel-overkill.py` | Linux 6.6.30 `arch/x86/entry/common.c` | 64-bit lookup with upstream `nr == -1` suppression preserved |
+| `scripts/apply-v3-kernel-patches.py` | Linux 6.6.30 | errno, procfs field names, and main-executable `EI_OSABI` |
+| `scripts/patch-musl-overkill.py` | musl 1.2.5 | Required 64-bit syscall defines and seven assembly sites |
+| `scripts/patch-musl-loader-closure.py` | musl 1.2.5 `ldso/dynlink.c` | `EI_OSABI` check before every dynamic-object mapping |
+| `scripts/patch-musl-{syscalls,crt-arch,errno}.py` | musl 1.2.5 | Other explicitly invoked userland layers |
+
+These scripts are called by `scripts/build-{image,overkill-image,v3-image}.sh`
+as applicable. Their exact-input checks are part of the build contract; there
+is no hidden Buildroot integration directory in this repository.
 
 ## How `scramble-gcc-v0.patch` works
 
@@ -70,9 +86,9 @@ at ~150 LOC C++ — vs. a backend patch which would be ~200–400 LOC
 of `gcc/config/i386/i386.cc` work to add a `TARGET_MANGLE_DECL_
 ASSEMBLER_NAME` hook. The plugin is the right tool for this surface.
 
-The real backend patch (`scramble-gcc-v0.patch`) is still needed for
-argument-register permutation, which is plan/01 M1+M3 work. That
-remains the critical-path long-pole.
+The real backend patch (`scramble-gcc-v0.patch`) implements the separate
+argument-register permutation demo. Callee-saved permutation (A3/M3) remains
+future work; the plugin never claims to alter calling conventions.
 
 See `plan/05-parallel-tracks.md` for the dependency graph and which
 patches gate which downstream work.
@@ -90,12 +106,9 @@ patches gate which downstream work.
 
 ## How to apply
 
-The Buildroot integration (`buildroot/external/encrypted-linux/`)
-points at these patches via the standard
-`<pkg>_PATCH = file://path/to/patch.patch` mechanism. Manual
-application:
-
-```
-cd /path/to/upstream/checkout
-git apply /path/to/encrypted-linux/patches/<name>.patch
-```
+For the standalone GCC backend patch, use
+`bash scripts/build-scramble-gcc.sh` or follow that script's pinned GCC 14.2.0
+sequence. Kernel and musl changes are not applied with `git apply`; run the
+image build entry points listed above so generated values and required-source
+validation stay coherent. The `buildroot/` directory contains only a historical
+manual outline, not an active packaging integration.

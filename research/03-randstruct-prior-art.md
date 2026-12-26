@@ -1,5 +1,11 @@
 # Research Dossier 03 — Linux Randstruct: The Closest Prior Art
 
+> Scope: this is prior-art/background research, not evidence that this project
+> reproduced third-party performance or bug results. Project-specific guarantees
+> are limited to the checked-in integration and current CI artifacts: Linux
+> 6.6.30, GCC plugin full mode, embedded-seed equality, and a same-seed
+> `kernel/fork.o` byte-identical rebuild.
+
 ## 1. Mechanism
 
 Randstruct is a **GCC plugin** (and now built-in Clang feature) that shuffles
@@ -29,9 +35,12 @@ members stay last. Clang 15 added the same feature with
 - **Generation:** 256 bits at kernel-config time, formatted as four 64-bit hex
   words. Plugin validates `"valid seed needs 64 hex chars:
   %016llx%016llx%016llx%016llx"` via `sscanf`.
-- **Storage:** `scripts/gcc-plugins/randomize_layout_seed.h` plus
-  `scripts/gcc-plugins/randstruct.seed`. Baked into the plugin binary at
-  plugin-build time.
+- **Linux 6.6.30 GCC-plugin storage:** input `scripts/basic/randstruct.seed`
+  and generated `scripts/gcc-plugins/randomize_layout_seed.h`, embedded in the
+  plugin at plugin-build time. Historical references to
+  `scripts/gcc-plugins/randstruct.seed` as the input are wrong for the version
+  built here; `mrproper` removes the actual input, so this repository installs
+  its derived seed after `mrproper`.
 - **Incremental builds:** Seed **survives `make clean`** so out-of-tree
   modules can be built later. `make mrproper`/`make distclean` removes it.
   When the seed changes, `include/generated/randstruct_hash.h` is touched,
@@ -100,9 +109,10 @@ must publish their seeds. Strongest threat model: **private in-house kernels**
 
 - Plugin: `scripts/gcc-plugins/randomize_layout_plugin.c`
 - Seed header: `scripts/gcc-plugins/randomize_layout_seed.h`
-- Seed file: `scripts/gcc-plugins/randstruct.seed`
-- Rebuild trigger: `include/generated/randstruct_hash.h` via
-  `compiler-version.h`
+- Linux 6.6.30 input seed: `scripts/basic/randstruct.seed`
+- Version-dependent rebuild tracking: `include/generated/randstruct_hash.h` via
+  `compiler-version.h` is relevant to Clang's built-in path; the current GCC
+  plugin's direct embedded-evidence artifact is `randomize_layout_seed.h`
 - GCC hooks: `PLUGIN_FINISH_TYPE`, `PLUGIN_FINISH_DECL`,
   `PLUGIN_ALL_IPA_PASSES_START`, `PLUGIN_ATTRIBUTES`. Decisions before
   `finalize_type_size`.

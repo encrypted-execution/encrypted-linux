@@ -1,9 +1,9 @@
 # scripts/upstream/
 
 Vendored upstream artifacts that the encrypted-linux build consumes
-verbatim. We commit them rather than fetching at build time so that:
+verbatim. We commit this specific input rather than fetching it at build time so that:
 
-1. Builds are hermetic (no network at build time).
+1. This input is hermetic even though the complete Docker/package build is not.
 2. The exact upstream revision is auditable from git history.
 3. Changing the vendored copy is a reviewable diff, not a silent
    `curl` substitution.
@@ -21,6 +21,7 @@ verbatim. We commit them rather than fetching at build time so that:
 curl -fsSL \
   https://raw.githubusercontent.com/torvalds/linux/v6.6/arch/x86/entry/syscalls/syscall_64.tbl \
   -o scripts/upstream/syscall_64.tbl
+echo "e9b7c646fcf5d3e0aee64dabd7baae799771ee5e24f13277577a35170e9ba2e0  scripts/upstream/syscall_64.tbl" | sha256sum -c -
 git add scripts/upstream/syscall_64.tbl
 git commit -m "Refresh vendored syscall_64.tbl from upstream <tag>"
 ```

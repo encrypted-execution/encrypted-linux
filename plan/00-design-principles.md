@@ -1,5 +1,11 @@
 # Plan 00 — Design Principles
 
+> Historical design record. The proposed `.note.encrypted-linux.seed_hash`
+> note is **not implemented**. Current identity is `EI_OSABI`, checked for main
+> executables by Linux and every dynamic object by musl before mapping.
+> Reproducibility guarantees are the narrower generator and same-seed artifact
+> checks in `SEED.md`, not blanket whole-image byte equality.
+
 Load-bearing decisions, with cross-references to the research dossiers that
 justify them. If a future contributor wants to deviate from one of these,
 they should reread the cited dossier first.

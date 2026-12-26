@@ -1,5 +1,10 @@
 # Plan 01 — Phase 1: Userland Scrambling
 
+> Historical design/plan, not a current integration manifest. The PT_NOTE
+> mechanism proposed below is unimplemented; active ELF identity is `EI_OSABI`.
+> Function mangling has unit-demo integration and externally visible variable
+> parity, not a claim that every historical Phase-1 item ships.
+
 **Goal:** A scrambling GCC + scrambled musl + scrambled BusyBox + stock
 Linux kernel, booting in QEMU. A stock-built static ELF placed on the
 target either fails to load (dynamic case: undefined-symbol abort at

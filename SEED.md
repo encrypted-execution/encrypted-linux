@@ -1,55 +1,84 @@
 # The `seed` file
 
-A single file at the repo root, containing 64 hex characters (256 bits).
-It is the project's master scrambling key.
+The repository's `seed` contains 64 hexadecimal characters encoding a 32-byte
+master scrambling key. It is intentionally public PoC material, not a runtime
+secret or a confidentiality boundary.
 
-## Properties
+## One HMAC convention, including layered derivations
 
-- **Public.** Checked into git. Anyone cloning the repo can see it.
-- **Deterministic.** Same `seed` + same source = byte-identical builds.
-- **Not a runtime secret.** The seed is not consulted at runtime by any
-  shipped binary. It is consumed only by the build host.
-- **Not a confidentiality boundary.** See `plan/03 §1`. The defense is
-  per-system uniqueness; an attacker with one scrambled binary can
-  recover the ABI permutation regardless of whether they have the seed.
+Every implementation uses the **raw 32 bytes decoded from the 64-character hex
+string** as HMAC key material. This applies both to the master key and whenever
+a derived 64-hex sub-seed keys another HMAC. The 64 ASCII hex characters are
+never used as an HMAC key. Labels are ASCII bytes without a newline:
 
-## How the seed flows through the build
+- `USER_ABI_SEED = HMAC-SHA256(master, "user.abi")`
+- `KERNEL_ABI_SEED = HMAC-SHA256(master, "kernel.abi")`
+- `SYSCALL_SEED = HMAC-SHA256(master, "syscall.numbers")`
+- `RANDSTRUCT_SEED = HMAC-SHA256(master, "kernel.randstruct")`
+- `ERRNO_SEED = HMAC-SHA256(master, "kernel.errno")`
+- `PROC_SEED = HMAC-SHA256(master, "kernel.proc_schema")`
+- `OSABI_DIGEST = HMAC-SHA256(master, "elf.osabi")`
 
-1. `scripts/seed-lib.py` reads `./seed` and derives three sub-seeds via
-   HMAC-SHA256:
-   - `USER_ABI_SEED`   = HMAC(seed, "user.abi")
-   - `KERNEL_ABI_SEED` = HMAC(seed, "kernel.abi")
-   - `SYSCALL_SEED`    = HMAC(seed, "syscall.numbers")
-2. The scrambling GCC reads `ENCRYPTED_LINUX_SEED=$(cat seed)` at
-   `configure` time and bakes the sub-seed-derived permutations into
-   its binary.
-3. `scripts/gen-unistd-seeded` reads the same seed and emits the
-   renumbered syscall header for the kernel and matching glibc/musl
-   stubs.
-4. Every emitted ELF object carries a `.note.encrypted-linux` PT_NOTE
-   containing the 32-bit hash of the seed; the dynamic linker (and,
-   in Phase 2, the kernel `binfmt_elf`) refuses to load an ELF whose
-   note doesn't match the host's.
+For example, the syscall layer decodes `SYSCALL_SEED` back to 32 bytes before
+computing `HMAC-SHA256(SYSCALL_SEED, syscall_name)`. The symbol-mangling layer
+similarly decodes `USER_ABI_SEED` before deriving a symbol tag. Python,
+Bash/OpenSSL, and C++/libcrypto share this contract. `scripts/test/test-seed-lib.sh`
+checks independent known answers for all seven labels above and nested raw-key
+use; the exported `compute` symbol has tag `15e2ce22` under the PoC seed, and the
+active `EI_OSABI` value is `0x50` (80).
 
-## The PoC seed
+## Current ELF identity invariant
+
+There is **no active `.note.encrypted-linux` implementation** and no PT_NOTE
+identity check. Historical plan/research references to such a note are design
+history only.
+
+The active build identity is `e_ident[EI_OSABI]` (byte 7):
+
+1. `binfmt_elf` checks the main executable at `exec` time.
+2. Patched musl 1.2.5 checks the byte in `ldso/dynlink.c:map_library()` after a
+   complete ELF header read and before **every** file-backed object mapping.
+   This covers direct `/lib/ld-musl-x86_64.so.1 APP` invocation, dependencies,
+   `dlopen()`, and `LD_PRELOAD`. Short, unreadable, malformed, or mismatched
+   evidence fails through the loader's `ENOEXEC` path and emits the gate-specific
+   `encrypted-linux: EI_OSABI identity refusal (ENOEXEC)` diagnostic. Upstream musl
+   normally ignores failed preloads; this patch makes `LD_PRELOAD` load failure
+   fatal instead, so the main program cannot run after an identity refusal.
+3. In-closure `ET_EXEC` and **all intended `ET_DYN` objects** (PIE programs,
+   the loader, and shared libraries) are stamped. In-VM linker output is also
+   stamped, including `-shared` output; relocatable links are not.
+
+This is only an 8-bit, readable build marker. Re-stamping an outsider is
+explicitly tested and is not prevented; the independently scrambled syscall
+ABI remains necessary. It is not a signature, provenance chain, or secret.
+
+## What reproducibility means here
+
+The generators are deterministic functions of the seed and their explicit
+inputs. That does **not** make the proposition "same seed + same source =
+byte-identical complete images" automatically true. Complete builds also depend
+on the pinned toolchain/base images, package contents, paths, compiler and
+build environment. Current evidence is deliberately narrower:
+
+- repeat generator runs produce byte-identical maps/headers for identical
+  inputs;
+- known-answer tests bind active derived values to the decoded-key convention;
+- the overkill kernel build requires the same `kernel/fork.o` bytes after a
+  same-seed rebuild and preserves both objects plus the embedded
+  `randomize_layout_seed.h` for independent comparison;
+- `scripts/write-reproduction-manifest.py` records available artifact hashes;
+  it does not summarize unbuilt artifacts or claim whole-image reproducibility.
+
+Archived December 2026 experiment logs predate raw-key alignment and are not
+represented as reproductions of this revision. Seed alone is insufficient to
+reproduce their binaries or their historical numeric examples.
+
+## PoC seed and deployment
 
 `7f3da98edf5ba694c25fd3405776c0414f3815d448cbca81cae75b9213006392`
 
-Derived as:
-
-```
-printf 'encrypted-linux PoC seed v0' | shasum -a 256
-```
-
-Anyone wanting to verify the PoC build reproduces should leave this
-value untouched. To produce a *different* coherent system, replace
-`./seed` with any 64 hex chars and rebuild. Two systems with different
-seeds are mutually incompatible by design.
-
-## Per-deployment seed
-
-For a real deployment (post-PoC), the build farm holds a private seed
-per customer / per tenant, not the public one in this repo. The farm
-rebuilds the closure and publishes only the resulting binaries — the
-seed never leaves the farm. This is the Polyverse repo-mirror model
-(`research/07 §3`).
+The documented derivation is `printf 'encrypted-linux PoC seed v0' | shasum -a 256`.
+Leave it unchanged for the public known-answer vectors. A deployment that wants
+per-target binding diversity should use a distinct private seed and rebuild a
+coherent closure. An attacker with both the seed and all build inputs can derive
+the same maps; the mechanism is binding denial, not encryption of source or data.

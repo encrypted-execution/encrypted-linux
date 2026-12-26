@@ -1,8 +1,10 @@
 # encrypted-linux — Current State
 
-**Last updated:** 2026-05-12
-**Phase:** **Full stack operational.** All original-spec features
-working end-to-end. CI configured to validate the build.
+**Last updated:** 2026-12-26
+**Status:** Current source integrates closure/suppression/seed fixes; do not
+interpret this summary as a local build claim. PR CI is authoritative for the
+current heavy build/boot result. The cross-host matrix below is an archived
+experiment, not evidence rerun after the raw-key derivation change.
 
 ## Defenses currently in the kernel + libc + toolchain
 
@@ -12,7 +14,7 @@ working end-to-end. CI configured to validate the build.
 | Sorted-binary-search syscall dispatch | kernel `do_syscall_x64` | boot tests pass |
 | `CONFIG_RANDSTRUCT_FULL` struct-layout randomization | upstream GCC plugin | `bash scripts/verify-randstruct.sh` |
 | musl using overkill syscall numbers (C macros + hand-patched asm) | `musl/arch/x86_64/bits/syscall.h.in` + 7 .s files | `make demo-unistd` cross-checks |
-| musl as system dynamic loader (`/lib/ld-musl-x86_64.so.1`) | bundled in initramfs | in-VM hello + gcc work |
+| musl as system dynamic loader (`/lib/ld-musl-x86_64.so.1`) | bundled in initramfs; pre-map OSABI gate + fatal preload errors | strict direct-loader/dlopen/preload positives, negatives, vanilla controls |
 | GCC arg-register permutation (Phase 1) | `patches/scramble-gcc-v0.patch` | `make demo-gcc` 9/9 |
 | Symbol mangling — bash post-pass | `scripts/scramble-mangle.sh` | `make demo-mangle` 5/5 |
 | Symbol mangling — GCC plugin | `patches/gcc-plugin-scramble-mangle/` | `make demo-plugin` 12/12 |
@@ -31,7 +33,7 @@ working end-to-end. CI configured to validate the build.
 ## CI
 
 `.github/workflows/ci.yml` runs on every push to main and on PRs:
-- **unit-tests**: Track A post-pass mangling (5), GCC plugin (12), Track B seed-lib (14), overkill generator sanity.
+- **unit-tests**: function+data mangling parity and collision refusal in both implementations; raw-key known-answer and generator invariants; suppression/source-patch and supply-chain checks.
 - **gcc-backend-patch**: builds the patched cross-compiler, verifies arg-register permutation (9).
 - **overkill-image**: builds the v2 overkill kernel (with the per-build EI_OSABI exec gate) + musl + busybox, QEMU smoke-boot, stock-ubuntu cross-host failure, then the full rootfs-gcc (scrambled loader + stamped Alpine toolchain + stamping `ld` wrapper): in-VM compile prints correct output, and `scripts/test-closure.sh --stamp --in-vm-gcc` (success incl. an in-VM-compiled selftest; negative with the real loader present; vanilla control).
 - **v3-image**: builds v3, boots it and asserts each defense in effect (stamped hello runs, unstamped hello refused, errno permuted, /proc renamed), then runs `scripts/test-closure.sh --stamp` (adds OSABI-restamped outsiders, which must still fail on syscall numbers).
