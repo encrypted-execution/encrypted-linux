@@ -11,7 +11,7 @@
 #   docker buildx build --platform linux/amd64 -t encrypted-linux-gcc:amd64 \
 #       -f docker/Dockerfile.gcc-amd64 .
 
-FROM --platform=linux/amd64 ubuntu:24.04
+FROM --platform=linux/amd64 ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -35,7 +35,7 @@ RUN wget -q --tries=5 --retry-connrefused --waitretry=10 --timeout=30 "${GCC_URL
     mv gcc-${GCC_VERSION} gcc-14 && \
     rm gcc.tar.xz
 
-RUN cd /opt/gcc-14 && ./contrib/download_prerequisites || true
+# No contrib/download_prerequisites: dependencies use signed base packages.
 
 WORKDIR /build
 ARG UID=1000

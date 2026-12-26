@@ -4,7 +4,7 @@
 # Multi-arch image; on arm64 macOS, build with --platform linux/amd64
 # (slow under QEMU, but the target is x86_64 Linux).
 
-FROM --platform=linux/amd64 ubuntu:24.04
+FROM --platform=linux/amd64 ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -24,12 +24,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Stage Linux kernel source (v6.6 LTS — matches scripts/upstream/syscall_64.tbl).
 ARG LINUX_VERSION=6.6.30
 ARG LINUX_URL=https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${LINUX_VERSION}.tar.xz
+ARG LINUX_SHA256=b66a5b863b0f8669448b74ca83bd641a856f164b29956e539bbcb5fdeeab9cc6
 WORKDIR /opt
 # These sources come from single upstream mirrors (musl.libc.org / busybox.net
 # in particular are flaky from CI). Retry on transient network failures so the
 # build does not fail on a dropped connection (wget exit 4).
 ARG WGET_RETRY="--tries=5 --retry-connrefused --waitretry=10 --timeout=30"
 RUN wget -q ${WGET_RETRY} "${LINUX_URL}" -O linux.tar.xz && \
+    echo "${LINUX_SHA256}  linux.tar.xz" | sha256sum -c - && \
     tar -xJf linux.tar.xz && \
     mv linux-${LINUX_VERSION} linux && \
     rm linux.tar.xz
@@ -49,12 +51,14 @@ RUN for u in "${MUSL_URL}" ${MUSL_MIRRORS}; do \
     echo "${MUSL_SHA256}  musl.tar.gz" | sha256sum -c - && \
     tar -xzf musl.tar.gz && \
     mv musl-${MUSL_VERSION} musl && \
-    rm musl.tar.gz
+    mv musl.tar.gz /opt/musl-1.2.5-verified.tar.gz
 
 # Stage BusyBox source.
 ARG BUSYBOX_VERSION=1.36.1
 ARG BUSYBOX_URL=https://busybox.net/downloads/busybox-${BUSYBOX_VERSION}.tar.bz2
+ARG BUSYBOX_SHA256=b8cc24c9574d809e7279c3be349795c5d5ceb6fdf19ca709f80cde50e47de314
 RUN wget -q ${WGET_RETRY} "${BUSYBOX_URL}" -O busybox.tar.bz2 && \
+    echo "${BUSYBOX_SHA256}  busybox.tar.bz2" | sha256sum -c - && \
     tar -xjf busybox.tar.bz2 && \
     mv busybox-${BUSYBOX_VERSION} busybox && \
     rm busybox.tar.bz2

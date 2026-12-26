@@ -26,7 +26,7 @@
 #
 # Image size: ~1.2 GB unpacked.
 
-FROM ubuntu:24.04
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -52,9 +52,8 @@ RUN wget -q --tries=5 --retry-connrefused --waitretry=10 --timeout=30 "${GCC_URL
     mv gcc-${GCC_VERSION} gcc-14 && \
     rm gcc.tar.xz
 
-# Pre-fetch GCC's own deps script artefact (idempotent — no-op if already
-# bundled in the tarball, but cheap insurance for offline patch builds).
-RUN cd /opt/gcc-14 && ./contrib/download_prerequisites || true
+# Compiler prerequisites come from the pinned base's signed packages. Do not
+# run contrib/download_prerequisites: its additional downloads are not pinned.
 
 # Convenience: a writable workdir for build outputs bind-mounted from
 # the host.

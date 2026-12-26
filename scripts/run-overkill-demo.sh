@@ -74,19 +74,29 @@ fi
 
 if [ -f build/overkill/rootfs.cpio.gz ]; then
     gtimeout 30 qemu-system-x86_64 -m 4G \
-        -kernel build/overkill/bzImage \
-        -initrd build/overkill/rootfs.cpio.gz \
+        -kernel build/overkill/bzImage -initrd build/overkill/rootfs.cpio.gz \
         -append "console=ttyS0 panic=2 loglevel=3 rdinit=/bin/hello" \
-        -nographic -no-reboot -accel tcg 2>&1 | \
-        grep -aE "hello from|Run /bin/hello|panic|reboot" | tail -5
+        -nographic -no-reboot -accel tcg >build/overkill/demo-target.log 2>&1 || true
+    grep -aE "hello from|Run /bin/hello|panic|reboot" build/overkill/demo-target.log | tail -5
+    grep -aFq "hello from encrypted-linux OVERKILL" build/overkill/demo-target.log || {
+        echo "same-binary target positive failed" >&2; exit 1;
+    }
 fi
 
 heading "4. Same binary on stock ubuntu (should fail spectacularly)"
 
-docker run --rm --platform linux/amd64 \
+set +e
+stock_output=$(docker run --rm --platform linux/amd64 \
     -v "$PWD/build/overkill":/w:ro \
-    ubuntu:24.04 \
-    sh -c '/w/hello 2>&1; echo "[stock] exit=$?"' 2>&1 | tail -5
+    ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 \
+    /w/hello 2>&1)
+stock_rc=$?
+set -e
+printf '%s\n[stock] exit=%d\n' "$stock_output" "$stock_rc"
+[ "$stock_rc" -ne 0 ] || { echo "SECURITY REGRESSION: stock exit 0" >&2; exit 1; }
+! printf '%s' "$stock_output" | grep -aFq "hello from encrypted-linux OVERKILL" || {
+    echo "SECURITY REGRESSION: stock success marker" >&2; exit 1;
+}
 
 heading "RESULT"
 
