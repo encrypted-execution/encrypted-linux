@@ -43,6 +43,7 @@
 # License: Apache-2.0
 
 set -euo pipefail
+export LC_ALL=C
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/seed-lib.sh
@@ -176,6 +177,24 @@ done < <("${NM_CMD[@]}")
 
 # Sort + dedup (a symbol may appear twice if defined-and-referenced).
 sort -u -o "${MAP_FILE}" "${MAP_FILE}"
+
+# The tag is only 32 bits. Conservatively reject duplicate tags on distinct
+# names (their full prefixed destinations remain distinct), and also check
+# the complete destination strings defensively.
+if ! awk '{
+    tag=$2; sub(/^.*__abi_/, "", tag)
+    if (tag in tagseen && tagseen[tag] != $1) {
+        printf "scramble-mangle: 32-bit tag collision: %s: %s and %s\n", tag, tagseen[tag], $1 > "/dev/stderr";
+        bad=1
+    } else tagseen[tag]=$1
+    if ($2 in destseen && destseen[$2] != $1) {
+        printf "scramble-mangle: full destination collision: %s: %s and %s\n", $2, destseen[$2], $1 > "/dev/stderr";
+        bad=1
+    } else destseen[$2]=$1
+} END { exit bad }' "${MAP_FILE}"; then
+    rm -f "${MAP_FILE}"
+    exit 1
+fi
 
 # Apply.
 "${OBJCOPY}" --redefine-syms="${MAP_FILE}" "${INPUT}" "${OUTPUT}"

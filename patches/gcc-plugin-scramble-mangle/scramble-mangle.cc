@@ -11,8 +11,8 @@
 //   - At plugin init: derive USER_ABI_SEED = HMAC-SHA256(master_seed, "user.abi")
 //     from $ENCRYPTED_LINUX_SEED (a 64-hex-char string).
 //   - On every PLUGIN_FINISH_DECL event, inspect the decl:
-//       - skip non-FUNCTION_DECLs
-//       - skip statics (TREE_PUBLIC == 0)
+//       - handle externally visible FUNCTION_DECLs and VAR_DECLs; skip other
+//         declaration kinds and statics (TREE_PUBLIC == 0)
 //       - skip decls whose assembler name was set explicitly via asm("...")
 //         — the escape hatch for hand-written symbols
 //       - skip the exclusion list: main, syscall, _*, .*, *__abi_*, _Z*
@@ -53,6 +53,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <map>
+#include <cctype>
 
 // Required by GCC for plugin loading.
 int plugin_is_GPL_compatible;
@@ -62,6 +64,11 @@ namespace {
 // Derived once at plugin init from $ENCRYPTED_LINUX_SEED.
 unsigned char user_abi_seed[32];
 bool plugin_initialized = false;
+// Tag-to-source registry: an 8-hex (32-bit) tag can collide even though the
+// complete <name>__abi_<tag> destinations remain distinct. Reject such
+// collisions conservatively rather than emitting an ambiguous ABI tag map.
+std::map<std::string, std::string> mangled_tags;
+std::map<std::string, std::string> mangled_destinations;
 
 // Compute first 8 hex chars of HMAC-SHA256(user_abi_seed, name).
 std::string symbol_tag(const char *name, size_t len) {
@@ -95,7 +102,7 @@ bool should_skip(const char *name) {
 // The actual rename. Idempotent — calling twice on the same decl is fine.
 void maybe_mangle_decl(tree decl) {
     if (!decl) return;
-    if (TREE_CODE(decl) != FUNCTION_DECL) return;
+    if (TREE_CODE(decl) != FUNCTION_DECL && TREE_CODE(decl) != VAR_DECL) return;
     if (!TREE_PUBLIC(decl)) return;
 
     tree name_id = DECL_NAME(decl);
@@ -114,7 +121,21 @@ void maybe_mangle_decl(tree decl) {
         if (strcmp(existing_str, name) != 0) return;        // user override
     }
 
-    std::string mangled = std::string(name) + "__abi_" + symbol_tag(name, strlen(name));
+    std::string tag = symbol_tag(name, strlen(name));
+    std::string mangled = std::string(name) + "__abi_" + tag;
+    auto previous = mangled_tags.find(tag);
+    if (previous != mangled_tags.end() && previous->second != name) {
+        std::fprintf(stderr,
+            "scramble-mangle: 32-bit tag collision: %s and %s both have tag %s\n",
+            previous->second.c_str(), name, tag.c_str());
+        abort();
+    }
+    mangled_tags[tag] = name;
+    if (mangled_destinations.count(mangled) && mangled_destinations[mangled] != name) {
+        std::fprintf(stderr, "scramble-mangle: full destination collision at %s\n", mangled.c_str());
+        abort();
+    }
+    mangled_destinations[mangled] = name;
     SET_DECL_ASSEMBLER_NAME(decl, get_identifier(mangled.c_str()));
 }
 
@@ -144,6 +165,13 @@ bool init_user_abi_seed_from_env() {
             "scramble-mangle: ENCRYPTED_LINUX_SEED must be exactly 64 hex chars (got %zu)\n",
             std::strlen(seed_hex));
         return false;
+    }
+
+    for (int i = 0; i < 64; i++) {
+        if (!std::isxdigit(static_cast<unsigned char>(seed_hex[i]))) {
+            std::fprintf(stderr, "scramble-mangle: seed contains a non-hex character at %d\n", i);
+            return false;
+        }
     }
 
     unsigned char master_seed[32];
