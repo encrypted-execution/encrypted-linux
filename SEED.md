@@ -63,9 +63,10 @@ build environment. Current evidence is deliberately narrower:
 - repeat generator runs produce byte-identical maps/headers for identical
   inputs;
 - known-answer tests bind active derived values to the decoded-key convention;
-- the overkill kernel build requires the same `kernel/fork.o` bytes after a
-  same-seed rebuild and preserves both objects plus the embedded
-  `randomize_layout_seed.h` for independent comparison;
+- the overkill kernel build requires byte-identical `kernel/fork.o`,
+  `arch/x86/kernel/asm-offsets.s`, and `include/generated/asm-offsets.h`
+  outputs after same-seed rebuilds and preserves both versions plus the
+  embedded `randomize_layout_seed.h` for independent comparison;
 - `scripts/write-reproduction-manifest.py` records available artifact hashes;
   it does not summarize unbuilt artifacts or claim whole-image reproducibility.
 
@@ -76,7 +77,11 @@ after seccomp filter support was enabled. Those labels remain historical known
 answers, not approved current build inputs. The active `kernel.randstruct.v3`
 alternative boots both current variants under full randstruct, and every image
 must pass its QEMU/closure runtime gate; deterministic input alone is not proof
-that a given random layout is valid.
+that a given random layout is valid. One merged-main build also exposed stale
+pre-seed x86 assembly offsets despite matching retained seed/config artifacts.
+Both builders therefore invalidate `arch/x86/kernel/asm-offsets.s` and
+`include/generated/asm-offsets.h` together with the embedded randstruct header
+after `make prepare`, before the seeded parallel build.
 
 Archived December 2026 experiment logs predate raw-key alignment and are not
 represented as reproductions of this revision. Seed alone is insufficient to

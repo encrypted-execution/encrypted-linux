@@ -212,14 +212,14 @@ layered sub-seed keys. Generated maps and headers are deterministic
 functions of the seed and explicit inputs. Complete-image byte
 reproducibility additionally requires identical toolchains, packages,
 paths, and build environments; we do not infer it from seed equality.
-The retained evidence includes repeat generator comparisons and a
-same-seed byte-identical \texttt{kernel/fork.o} rebuild. Determinism alone,
-however, does not make every sampled layout safe: the original unversioned
-\texttt{kernel.randstruct} reference value produced an early-startup fault in
-local x86\_64 testing, whereas the current v2 derivation boots under full
-randstruct. Each resulting image therefore also requires runtime boot and
-closure verification rather than accepting a seed merely because it is
-reproducible.
+The retained evidence includes repeat generator comparisons and same-seed
+byte-identical \texttt{kernel/fork.o} and x86 \texttt{asm-offsets.s}/header
+rebuilds. Determinism alone does not make every sampled layout safe: the
+original unversioned \texttt{kernel.randstruct} reference value produced an
+early-startup fault, and v2 did not boot both seccomp-capable variants. The
+active v3-derived input is retained, but each resulting image still requires
+runtime boot and closure verification rather than acceptance merely because
+its inputs are reproducible.
 
 The seed is consumed only at build time. No shipped binary
 consults it at runtime; the permutations are baked into code,
@@ -352,9 +352,10 @@ plus QEMU smoke boot (including in-VM compilation) on schedule.
 \texttt{CONFIG\_RANDSTRUCT\_FULL} uses the upstream GCC plugin with
 a seed derived from the master seed, installed at Linux 6.6.30's
 actual \texttt{scripts/basic/randstruct.seed} input after
-\texttt{mrproper}. The build checks equality with the embedded
-\texttt{randomize\_layout\_seed.h} and preserves a same-seed object
-rebuild comparison. The v3 patches replace errno UAPI headers with the permuted
+\texttt{make prepare}. The build invalidates the embedded randstruct header,
+x86 \texttt{asm-offsets.s}, and its generated header before compiling, checks
+equality with the regenerated randstruct header, and preserves same-seed
+object and offset rebuild comparisons. The v3 patches replace errno UAPI headers with the permuted
 values, add the \texttt{EI\_OSABI} check to \texttt{binfmt\_elf},
 and rewrite the field-name literals in
 \texttt{fs/proc/task\_mmu.c}.

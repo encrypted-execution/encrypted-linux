@@ -211,9 +211,12 @@ The full 64-hex seed is installed at Linux 6.6.30's
 cannot overwrite it first. The unversioned `kernel.randstruct` seed produced an
 early-startup triple fault locally; v2 booted the earlier definitions but not
 both seccomp-capable variants. v3 is used because both current full-randstruct
-images boot correctly. Current build checks compare the retained input and
-embedded `scripts/gcc-plugins/randomize_layout_seed.h`, require a byte-identical
-`kernel/fork.o` same-seed rebuild, and rely on the subsequent QEMU/closure gate.
+images boot correctly. The builders also invalidate x86 `asm-offsets.s` and
+its generated header after `make prepare`, preventing stale pre-seed offsets in
+early assembly. Current checks compare the retained input and embedded
+`scripts/gcc-plugins/randomize_layout_seed.h`, require byte-identical
+`kernel/fork.o` and x86 `asm-offsets.s`/header rebuilds, and rely on the
+subsequent QEMU/closure gate.
 Verification is:
 
 ```

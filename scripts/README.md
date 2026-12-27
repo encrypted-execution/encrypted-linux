@@ -39,13 +39,14 @@ weekly/manual full toolchain path. `Makefile` lists the supported local targets.
   control. Seccomp and ptrace tests require nonzero/correct semantics plus the
   absence of denied filesystem side effects.
 - `verify-randstruct.sh` checks current `scripts/basic/randstruct.seed`
-  provenance, the embedded `randomize_layout_seed.h`, effective config, and a
-  byte-identical `kernel/fork.o` rebuild. By default it then invokes strict
-  closure; `--no-boot` verifies only the saved build evidence.
+  provenance, the embedded `randomize_layout_seed.h`, effective config, and
+  byte-identical `kernel/fork.o` plus x86 `asm-offsets.s`/generated header
+  rebuilds. By default it then invokes strict closure; `--no-boot` verifies
+  only the saved build evidence.
 
 There is no `verify-determinism.sh` and no claim of automatic whole-image
 reproducibility across environments. CI performs targeted regeneration and
-same-seed object checks, not `diff -r` across two networked distributions.
+same-seed object/offset checks, not `diff -r` across two networked distributions.
 A `.note.encrypted-linux` generator/checker likewise does not exist: the active
 ELF identity mechanism is `EI_OSABI` at both `binfmt_elf` and musl's object
 mapping path.

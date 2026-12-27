@@ -143,7 +143,11 @@ jobs:
               --artifact build/overkill/randstruct/kernel.config \
               --artifact build/overkill/randstruct/randomize_layout_seed.h \
               --artifact build/overkill/randstruct/kernel-fork.first.o \
-              --artifact build/overkill/randstruct/kernel-fork.second.o
+              --artifact build/overkill/randstruct/kernel-fork.second.o \
+              --artifact build/overkill/randstruct/asm-offsets.first.s \
+              --artifact build/overkill/randstruct/asm-offsets.second.s \
+              --artifact build/overkill/randstruct/asm-offsets.first.h \
+              --artifact build/overkill/randstruct/asm-offsets.second.h
 
       - name: Assemble initramfs
         run: |
