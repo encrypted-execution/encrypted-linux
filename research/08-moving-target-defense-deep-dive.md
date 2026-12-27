@@ -1,5 +1,11 @@
 # Research Dossier 08 — Moving Target Defense: Beyond Single-Axis Diversification
 
+> **Provenance note.** Except for explicit current addenda, this is a design
+> survey, not a current test report. Historical QEMU observations and named
+> outputs below were not rerun after raw-key HMAC alignment and loader/seed
+> fixes; current pass/fail status belongs only to CI attached to that source
+> revision.
+
 ## 1. Why encrypted-linux is right but incomplete
 
 The framing — *"as different from another Linux the way MacOS is
@@ -198,17 +204,25 @@ from encrypted-linux v1. That's the gap.
 These are sketched at the level of "could a competent kernel engineer
 implement this in a quarter," with attacker-cost stories and tradeoffs.
 
-### Idea 1 — Per-build ELF format extension (the "Mach-O move")  ✅ SHIPPED (v3)
+### Idea 1 — Per-build ELF format extension (the "Mach-O move")  ✅ IMPLEMENTED (v2/v3, bounded marker)
 
-> **Status:** implemented as a single-byte `EI_OSABI` gate (not the full
+> **Current implementation:** a single-byte `EI_OSABI` gate (not the full
 > `PT_<random>`-segment proposal below). `scripts/gen-elf-osabi.py`
-> derives a per-build byte in `[64, 255]`; `scripts/stamp-elf-osabi.py`
-> rewrites byte 7 of every shipping ELF; `apply-v3-kernel-patches.py`
-> patches `fs/binfmt_elf.c::load_elf_binary` to `return -ENOEXEC` if
-> `elf_ex->e_ident[EI_OSABI]` doesn't match. Verified end-to-end:
-> a canonical-OSABI hello bundled into the same initramfs is rejected
-> at exec time while the stamped hello runs normally. The
-> `PT_<random>`-segment escalation remains future work.
+> derives a readable per-build byte in `[64, 255]` from `elf.osabi` using
+> raw 32-byte HMAC keys; `scripts/stamp-elf-osabi.py` and
+> `scripts/stamp-elf-osabi-tree.py` stamp intended `ET_EXEC`/`ET_DYN` objects.
+> `apply-v3-kernel-patches.py` patches `fs/binfmt_elf.c::load_elf_binary` to
+> return `-ENOEXEC` on mismatch. Dynamic musl's `map_library` also checks
+> complete-header identity before every file-backed mapping, including direct
+> loader, dependencies, `dlopen`, and fatal `LD_PRELOAD`; the in-VM linker
+> stamps executable and `-shared` outputs. Current tests require gate-specific
+> negatives, exact stamped positives, and vanilla counterfactuals.
+>
+> **Historical observation, not current proof:** an older boot rejected a
+> canonical-OSABI hello while a stamped hello ran; that capture was not rerun
+> after these fixes. The byte is not a signature or authorization boundary,
+> and exact stamped dynamic positives on v2 intentionally demonstrate that
+> re-stamping is possible. The `PT_<random>` escalation remains future work.
 
 
 **What.** Choose per-build random `e_ident[EI_OSABI]` (256-valued,
@@ -261,9 +275,9 @@ stays shared). **Medium effort; high impact.**
 > **Status:** v1 of the defense implemented as field-name rewrites in
 > `fs/proc/task_mmu.c` for the eight most-fingerprinted `Vm*` fields.
 > `scripts/gen-proc-rename.py` picks per-build replacement words from
-> a Jabberwocky-style pool keyed by `HMAC(seed, "kernel.proc_schema")`;
-> `apply-v3-kernel-patches.py` runs the resulting sed script.
-> Verified in a QEMU boot: `/proc/self/status` shows `Raths246:`,
+> a Jabberwocky-style pool using `kernel.proc_schema` and raw 32-byte HMAC
+> keys; `apply-v3-kernel-patches.py` runs the resulting sed script.
+> **Historical, unreproduced example:** an older QEMU boot showed `Raths246:`,
 > `Jubjub098:`, `Galumph168:`, `Zibble023:`, `Fnord178:`,
 > `Chortled161:`, `Frob213:`, `Splanck161:` in place of the canonical
 > Vm* names. Full `/proc/[pid]/stat` field reordering and

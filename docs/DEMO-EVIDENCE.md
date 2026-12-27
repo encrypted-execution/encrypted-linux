@@ -1,16 +1,36 @@
 # DEMO-EVIDENCE.md
 
-> **Historical archive.** These captured commands, numbers, and logs predate the
-> current raw-key HMAC alignment, dynamic-loader closure, and strict CI
-> assertions. They were not rerun for those fixes and are not reproduction
-> claims for the current revision. Current guarantees come from executable CI
-> checks and newly generated manifests, not from the archived check counts or
-> numeric examples below.
+> **Historical, external-to-current-CI, and unreproduced archive.** These
+> captured commands, numbers, and logs predate current raw-key HMAC
+> alignment, dynamic-loader closure, syscall-suppression handling, and
+> strict CI assertions. They were not rerun at that head and are not
+> reproduction claims for it. Current source describes the required checks;
+> a successful run attached to the same source revision is separately needed
+> before claiming that those checks passed. Baseline run status is recorded
+> in `../paper/README.md`; archived check counts or numeric examples cannot
+> override failed or skipped current checks.
+>
+> Current interpretation corrections:
+> - syscall generation requires 365 distinct sorted full-64-bit values and
+>   raw 32-byte HMAC keys at both master and nested layers;
+> - `nr == -1` suppression precedes lookup, with `open`/`openat`
+>   seccomp/ptrace tests that require intended status and no denied file side
+>   effect; classic seccomp exposes only the low 32 bits of the custom value;
+> - loader identity is checked before every intended dynamic-object map,
+>   direct-loader/`dlopen`/preload negatives have exact stamped positives,
+>   unstamped preload failure is fatal, and the byte is readable metadata,
+>   not authorization;
+> - stock-host exit 0 fails even without a success marker, missing loader or
+>   file evidence is invalid, and vanilla controls must actually execute the
+>   same outsiders with expected output and exit 0;
+> - register permutation, function/data symbol mangling, and the entry bridge
+>   are separate demonstrations, not all active in the v2/v3 demo images.
 
-Captured terminal output proving the full encrypted-linux stack works
-end-to-end: kernel + musl + scrambling-GCC + bundled in-VM toolchain
-all built from a single master seed; binaries from one seed don't run
-on stock hosts or different-seed hosts.
+Captured historical output from an older end-to-end demo: kernel + musl +
+compiler experiments + bundled in-VM toolchain derived from a master seed,
+with then-observed stock-host and different-seed failures. Treat everything
+below as that archive unless a paragraph explicitly identifies a current
+source-path correction.
 
 PoC seed (deterministic, public, in `./seed`):
 `7f3da98edf5ba694c25fd3405776c0414f3815d448cbca81cae75b9213006392`
@@ -27,7 +47,9 @@ PoC seed (deterministic, public, in `./seed`):
 4. **GCC arg-register permutation** (Phase 1) — patched
    `gcc/config/i386/i386.cc` reads from a generated header.
 5. **Symbol mangling** — `printf` becomes `printf__abi_<8hex>`; bash
-   post-pass and GCC plugin both implemented, byte-identical output.
+   post-pass and GCC plugin agree on function and exported-variable names,
+   not on byte-identical whole objects. Both reject known 32-bit-tag and
+   full-destination collisions per object/translation unit.
 6. **ELF entry bridge** — musl's `_start` patched to pass argc in the
    permuted arg0 register (the kernel→userspace handoff that's
    fixed by Linux ELF spec).
@@ -207,17 +229,18 @@ HMAC-SHA256(raw 32-byte ./seed key, "kernel.randstruct.v3") =
 ```
 
 The full 64-hex seed is installed at Linux 6.6.30's
-`scripts/basic/randstruct.seed` **after `make prepare`** so the forced generator
-cannot overwrite it first. The unversioned `kernel.randstruct` seed produced an
-early-startup triple fault locally; v2 booted the earlier definitions but not
-both seccomp-capable variants. v3 is used because both current full-randstruct
-images boot correctly. The builders also invalidate x86 `asm-offsets.s` and
-its generated header after `make prepare`, preventing stale pre-seed offsets in
-early assembly. Current checks compare the retained input and embedded
+`scripts/basic/randstruct.seed` **after cleaning, configuration, and
+`make prepare`**. Preparation can generate its own random input, so installing
+only after `make mrproper` was insufficient. The unversioned
+`kernel.randstruct` seed produced an early-startup triple fault locally; v2
+booted the earlier definitions but not both seccomp-capable variants. v3 is
+used because both current full-randstruct images boot correctly. The builders
+also invalidate x86 `asm-offsets.s` and its generated header after
+`make prepare`, preventing stale pre-seed offsets in early assembly. Current
+checks compare the retained input and embedded
 `scripts/gcc-plugins/randomize_layout_seed.h`, require byte-identical
 `kernel/fork.o` and x86 `asm-offsets.s`/header rebuilds, and rely on the
-subsequent QEMU/closure gate.
-Verification is:
+subsequent QEMU/closure gate. Current verification is:
 
 ```
 bash scripts/verify-randstruct.sh --no-boot  # artifact evidence only
@@ -280,10 +303,13 @@ asciinema play docs/demo.cast
 ## Overkill: 64-bit syscall cardinality
 
 The default 10-bit slot scheme (1024 slots, 365 valid) has been
-extended with a 64-bit overkill mode. Each syscall number is now
-`HMAC-SHA256(seed, name)[:8 little-endian]` — a random-looking
-64-bit value. 365 valid out of 2⁶⁴ possible. Brute force per
-attempt: ~2 × 10⁻¹⁷, cryptographically infeasible.
+extended with a 64-bit overkill mode. The current derivation is
+`little_endian_u64(HMAC-SHA256(SYSCALL_SEED, name)[:8])`, where
+`SYSCALL_SEED = HMAC-SHA256(raw32(seed), "syscall.numbers")` is itself decoded
+to raw 32 bytes. Current tests require 365 unique sorted values out of 2⁶⁴;
+a uniformly random blind guess hits one with probability 365/2⁶⁴ (about
+2 × 10⁻¹⁷). This is binding diversity, not syscall authentication: artifact
+readers can recover the mapping.
 
 ### Mechanism
 
@@ -295,10 +321,12 @@ int idx = el_syscall_lookup(nr);   // binary search O(log N)
 if (idx >= 0) sys_call_table[idx](regs);
 ```
 
-`el_syscall_lookup_table` is a sorted-by-abi_nr table of `(u64,
-u16)` pairs generated per-build. Forging a valid number requires
-finding an HMAC-SHA256 preimage — Knob 3 (cryptographic auth) is
-implicit.
+The current `el_syscall_lookup_table` is a sorted-by-`abi_nr` table of
+`(u64, u16)` pairs generated per-build. The archived snippet omits the
+current `nr == -1` early return, which must precede lookup so seccomp and
+ptrace suppression do not dispatch or become an outer `ENOSYS` fallback.
+No cryptographic authentication is implicit in possession of an HMAC-derived
+public artifact value.
 
 ### Userspace evidence
 

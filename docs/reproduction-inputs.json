@@ -42,5 +42,19 @@
     "docker/setup-buildx-action": { "version": "v4.4.1", "commit": "f87e5991a6d7451dcb8d9637bfbc97413f497069" },
     "actions/upload-artifact": { "version": "v7.0.2", "commit": "cf430e030ddbb5b0abf93d22962f4752f3646cd9" }
   },
-  "package_downloads": "APK and APT package signatures remain mandatory; no unchecked download_prerequisites or per-file source restoration fallback is used."
+  "verification_referrals": {
+    "scope": "Paths to the consumers that enforce or audit these declarations; not a claim that this JSON file alone verifies downloaded bytes.",
+    "linux_musl_busybox_archives": "docker/Dockerfile.image-build (retrying wget downloads followed by sha256sum -c before extraction)",
+    "gcc_archives": [
+      "docker/Dockerfile.gcc-build",
+      "docker/Dockerfile.gcc-amd64",
+      "docker/Dockerfile.gcc-static-musl"
+    ],
+    "binutils_archive": "scripts/build-static-musl-binutils.sh",
+    "pin_consumer_audit": "scripts/test/test-supply-chain.py",
+    "selected_artifact_manifests": "scripts/write-reproduction-manifest.py (requires actual nonempty artifacts; not whole-image reproducibility)",
+    "randstruct_evidence": "scripts/verify-randstruct.sh (scripts/basic input after make prepare, embedded header, invalidated pre-seed asm offsets, and overkill same-seed kernel/fork.o plus x86 asm-offsets comparisons)",
+    "strict_runtime_controls": ".github/workflows/ci.yml and scripts/test-closure.sh (protected positives, gate-specific negatives, and executing vanilla counterfactuals)"
+  },
+  "package_downloads": "APK and APT package signatures remain mandatory; no unchecked download_prerequisites or per-file source restoration fallback is used. Build-time downloads use the network; the shipped VM selftests do not require network configuration or a runtime download channel."
 }
