@@ -3,8 +3,9 @@
 > Scope: this is prior-art/background research, not evidence that this project
 > reproduced third-party performance or bug results. Project-specific guarantees
 > are limited to the checked-in integration and current CI artifacts: Linux
-> 6.6.30, GCC plugin full mode, embedded-seed equality, and a same-seed
-> `kernel/fork.o` byte-identical rebuild.
+> 6.6.30, GCC plugin full mode, embedded-seed equality, and same-seed
+> byte-identical `kernel/fork.o` and x86 `asm-offsets.s`/generated-header
+> rebuilds. Early-assembly offsets are invalidated after `make prepare`.
 
 ## 1. Mechanism
 

@@ -13,7 +13,9 @@ E=build/overkill/randstruct
 for f in build/generated/randstruct.seed \
          "$E/randstruct.seed" "$E/kernel.config" \
          "$E/randomize_layout_seed.h" \
-         "$E/kernel-fork.first.o" "$E/kernel-fork.second.o"; do
+         "$E/kernel-fork.first.o" "$E/kernel-fork.second.o" \
+         "$E/asm-offsets.first.s" "$E/asm-offsets.second.s" \
+         "$E/asm-offsets.first.h" "$E/asm-offsets.second.h"; do
     test -s "$f" || { echo "missing current randstruct artifact: $f" >&2; exit 1; }
 done
 
@@ -39,9 +41,14 @@ first = (e/'kernel-fork.first.o').read_bytes()
 second = (e/'kernel-fork.second.o').read_bytes()
 assert first == second, 'same-seed kernel/fork.o rebuild differs'
 assert first[:4] == b'\x7fELF', 'reproduction artifact is not an ELF object'
+for extension in ('s', 'h'):
+    first_offsets = (e/f'asm-offsets.first.{extension}').read_bytes()
+    second_offsets = (e/f'asm-offsets.second.{extension}').read_bytes()
+    assert first_offsets == second_offsets, f'same-seed asm-offsets.{extension} rebuild differs'
+assert re.search(rb'^#define TASK_threadsp\s+\d+', first_offsets, re.M), 'TASK_threadsp missing from generated offsets'
 print('RANDSTRUCT_EMBEDDED_SEED: PASS (scripts/basic input == randomize_layout_seed.h)')
 print(f'RANDSTRUCT_CONFIG: PASS (FULL; kernel.config sha256={hashlib.sha256(config.encode()).hexdigest()})')
-print(f'RANDSTRUCT_LAYOUT_REPRODUCIBLE: PASS (kernel/fork.o sha256={hashlib.sha256(first).hexdigest()})')
+print(f'RANDSTRUCT_LAYOUT_REPRODUCIBLE: PASS (kernel/fork.o + x86 asm-offsets; fork sha256={hashlib.sha256(first).hexdigest()})')
 PY
 
 if [ "$BOOT" = 1 ]; then

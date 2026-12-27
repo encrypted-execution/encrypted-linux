@@ -123,7 +123,14 @@ grep -E "^CONFIG_(GCC_PLUGIN|RANDSTRUCT)" .config | head -6
 make prepare >/dev/null
 cp /work/build/generated/randstruct.seed scripts/basic/randstruct.seed
 cmp /work/build/generated/randstruct.seed scripts/basic/randstruct.seed
-rm -f scripts/gcc-plugins/randomize_layout_seed.h
+# Preparation can generate arch/x86/kernel/asm-offsets.s and the exported
+# asm-offsets.h with its initial random layout. The GCC plugin header is not a
+# normal C dependency, so stale offsets otherwise survive into startup_64 and
+# disagree with TASK_threadsp in the linked image. Invalidate every derived
+# artifact before parallel compilation begins.
+rm -f scripts/gcc-plugins/randomize_layout_seed.h \
+      arch/x86/kernel/asm-offsets.s \
+      include/generated/asm-offsets.h
 echo "  master-derived randstruct input retained $(sha256sum scripts/basic/randstruct.seed | awk '{print $1}')"
 
 echo "=== Building bzImage ==="
@@ -141,18 +148,36 @@ test -s scripts/gcc-plugins/randomize_layout_seed.h
 cp scripts/gcc-plugins/randomize_layout_seed.h "$RAND_EVIDENCE/randomize_layout_seed.h"
 test -s kernel/fork.o
 cp kernel/fork.o "$RAND_EVIDENCE/kernel-fork.first.o"
+test -s arch/x86/kernel/asm-offsets.s
+cp arch/x86/kernel/asm-offsets.s "$RAND_EVIDENCE/asm-offsets.first.s"
+test -s include/generated/asm-offsets.h
+cp include/generated/asm-offsets.h "$RAND_EVIDENCE/asm-offsets.first.h"
 make scripts/gcc-plugins/randomize_layout_seed.h >/dev/null
 cmp "$RAND_EVIDENCE/randomize_layout_seed.h" scripts/gcc-plugins/randomize_layout_seed.h
 rm -f kernel/fork.o kernel/.fork.o.cmd
 make -j$(nproc) kernel/fork.o >/dev/null
 cp kernel/fork.o "$RAND_EVIDENCE/kernel-fork.second.o"
 cmp "$RAND_EVIDENCE/kernel-fork.first.o" "$RAND_EVIDENCE/kernel-fork.second.o"
+# Reprove the x86 offset translation unit and exported header used by early
+# assembly. A fork.o-only check cannot detect stale TASK_threadsp constants.
+rm -f arch/x86/kernel/asm-offsets.s arch/x86/kernel/.asm-offsets.s.cmd \
+      include/generated/asm-offsets.h
+make -j$(nproc) prepare >/dev/null
+cmp "$RAND_EVIDENCE/randomize_layout_seed.h" scripts/gcc-plugins/randomize_layout_seed.h
+test -s arch/x86/kernel/asm-offsets.s
+test -s include/generated/asm-offsets.h
+cp arch/x86/kernel/asm-offsets.s "$RAND_EVIDENCE/asm-offsets.second.s"
+cp include/generated/asm-offsets.h "$RAND_EVIDENCE/asm-offsets.second.h"
+cmp "$RAND_EVIDENCE/asm-offsets.first.s" "$RAND_EVIDENCE/asm-offsets.second.s"
+cmp "$RAND_EVIDENCE/asm-offsets.first.h" "$RAND_EVIDENCE/asm-offsets.second.h"
 {
     sha256sum /work/build/generated/randstruct.seed scripts/basic/randstruct.seed
     sha256sum "$RAND_EVIDENCE/randomize_layout_seed.h" scripts/gcc-plugins/randomize_layout_seed.h
     sha256sum "$RAND_EVIDENCE/kernel-fork.first.o" kernel/fork.o
+    sha256sum "$RAND_EVIDENCE/asm-offsets.first.s" arch/x86/kernel/asm-offsets.s
+    sha256sum "$RAND_EVIDENCE/asm-offsets.first.h" include/generated/asm-offsets.h
 } > "$RAND_EVIDENCE/reproduction.sha256"
-echo "RANDSTRUCT_REPRODUCIBLE: PASS (embedded header + kernel/fork.o same-seed rebuild)"
+echo "RANDSTRUCT_REPRODUCIBLE: PASS (embedded header + fork.o + x86 asm-offsets same-seed rebuild)"
 make INSTALL_HDR_PATH=/work/build/overkill/sysroot/usr headers_install 2>&1 | tail -1
 
 echo "================================================="

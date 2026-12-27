@@ -127,13 +127,21 @@ def test_randstruct_input_order() -> None:
         build = text.index("make -j$(nproc) bzImage", install)
         verify = text.index("cmp /work/build/generated/randstruct.seed scripts/basic/randstruct.seed", build)
         header_reset = text.index("rm -f scripts/gcc-plugins/randomize_layout_seed.h", install)
-        assert clean < prep < install < header_reset < build < verify, name
+        offsets_reset = text.index("arch/x86/kernel/asm-offsets.s", header_reset)
+        exported_offsets_reset = text.index("include/generated/asm-offsets.h", offsets_reset)
+        assert clean < prep < install < header_reset < offsets_reset < exported_offsets_reset < build < verify, name
         for needed in ("CONFIG_NET=y", "CONFIG_SECCOMP=y", "CONFIG_SECCOMP_FILTER=y"):
             assert needed in text, f'{name}: missing filter-mode prerequisite {needed}'
         assert 'for symbol in NET SECCOMP SECCOMP_FILTER; do' in text, name
         assert 'required effective kernel config missing' in text, name
         print(f"PASS {name}: forced seed generation precedes deterministic install; build output is verified")
         print(f"PASS {name}: effective config must retain NET and seccomp filter support")
+        if name == 'build-overkill-image.sh':
+            assert text.count('make -j$(nproc) prepare >/dev/null') == 1, 'x86 offsets need an explicit root prepare rebuild'
+            for extension in ('s', 'h'):
+                comparison = f'cmp "$RAND_EVIDENCE/asm-offsets.first.{extension}" "$RAND_EVIDENCE/asm-offsets.second.{extension}"'
+                assert comparison in text, f'missing same-seed asm-offsets.{extension} comparison'
+            print('PASS overkill: early-assembly offsets are regenerated and compared byte-for-byte')
 
 
 def main() -> None:

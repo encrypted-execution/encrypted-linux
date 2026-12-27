@@ -114,7 +114,11 @@ make prepare >/dev/null
 mkdir -p scripts/basic
 cp /work/build/generated/randstruct.seed scripts/basic/randstruct.seed
 cmp /work/build/generated/randstruct.seed scripts/basic/randstruct.seed
-rm -f scripts/gcc-plugins/randomize_layout_seed.h
+# make prepare may derive x86 asm-offsets with the initial random layout;
+# invalidate those outputs too before the seeded parallel kernel build.
+rm -f scripts/gcc-plugins/randomize_layout_seed.h \
+      arch/x86/kernel/asm-offsets.s \
+      include/generated/asm-offsets.h
 
 echo "=== Building bzImage ==="
 make -j$(nproc) bzImage 2>&1 | tail -3
