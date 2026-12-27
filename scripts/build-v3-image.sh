@@ -72,6 +72,9 @@ CONFIG_BLK_DEV_INITRD=y
 CONFIG_RD_GZIP=y
 CONFIG_BINFMT_ELF=y
 CONFIG_BINFMT_SCRIPT=y
+# Filter-mode seccomp additionally requires NET in Linux 6.6; without it,
+# olddefconfig silently removes SECCOMP_FILTER and installs only a stub.
+CONFIG_NET=y
 CONFIG_SECCOMP=y
 CONFIG_SECCOMP_FILTER=y
 CONFIG_HAVE_GCC_PLUGINS=y
@@ -98,6 +101,11 @@ if ! grep -q "^CONFIG_RANDSTRUCT_FULL=y" .config; then
     scripts/config --enable RANDSTRUCT_FULL
     yes "" | make oldconfig >/dev/null 2>&1
 fi
+# Do not trust assignments that Kconfig may have silently discarded.
+for symbol in NET SECCOMP SECCOMP_FILTER; do
+    grep -qx "CONFIG_${symbol}=y" .config \
+        || { echo "required effective kernel config missing: CONFIG_${symbol}=y"; exit 1; }
+done
 
 # Kbuild's forced randstruct rule initially generates its own seed. Complete
 # preparation first, then replace the actual input and rebuild only the header

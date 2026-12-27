@@ -202,7 +202,7 @@ farm are out of scope.
 
 A single file, \texttt{seed}, holds 256 bits. Every scrambling
 layer derives its permutation via HMAC-SHA256 under a distinct
-label (\texttt{syscall.numbers}, \texttt{kernel.randstruct.v2},
+label (\texttt{syscall.numbers}, \texttt{kernel.randstruct.v3},
 \texttt{user.abi}, \texttt{kernel.errno}, \texttt{elf.osabi},
 \texttt{kernel.proc\_schema}, \ldots), so layers are
 cryptographically separated but operationally one secret: replace

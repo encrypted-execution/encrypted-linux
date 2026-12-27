@@ -185,7 +185,8 @@ static int ptrace_suppression_test(void) {
             if (entry) {
                 struct user_regs_struct regs;
                 if (ptrace(PTRACE_GETREGS, child, 0, &regs) < 0) return 0;
-                if (regs.orig_rax == (unsigned long long)__NR_openat) {
+                if (regs.orig_rax == (unsigned long long)__NR_openat ||
+                    regs.orig_rax == (unsigned long long)__NR_open) {
                     if (ptrace(PTRACE_POKEUSER, child,
                             (void *)offsetof(struct user, regs.orig_rax), (void *)-1L) < 0)
                         return 0;
@@ -209,7 +210,13 @@ static int seccomp_errno_test(void) {
     if (fd >= 0) close(fd);
     struct sock_filter insns[] = {
         BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+        /* Classic seccomp only sees the LOW 32 bits of orig_ax. Compare both
+         * legacy open and openat in that native 32-bit representation, never
+         * the full 64-bit custom values. This fixture does not prove generic
+         * full-width syscall identity or collision-free seccomp matching. */
         BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (unsigned int)__NR_openat, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (unsigned int)__NR_open, 0, 1),
         BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES),
         BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
     };

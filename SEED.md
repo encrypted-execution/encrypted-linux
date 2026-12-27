@@ -14,7 +14,7 @@ never used as an HMAC key. Labels are ASCII bytes without a newline:
 - `USER_ABI_SEED = HMAC-SHA256(master, "user.abi")`
 - `KERNEL_ABI_SEED = HMAC-SHA256(master, "kernel.abi")`
 - `SYSCALL_SEED = HMAC-SHA256(master, "syscall.numbers")`
-- `RANDSTRUCT_SEED = HMAC-SHA256(master, "kernel.randstruct.v2")`
+- `RANDSTRUCT_SEED = HMAC-SHA256(master, "kernel.randstruct.v3")`
 - `ERRNO_SEED = HMAC-SHA256(master, "kernel.errno")`
 - `PROC_SEED = HMAC-SHA256(master, "kernel.proc_schema")`
 - `OSABI_DIGEST = HMAC-SHA256(master, "elf.osabi")`
@@ -70,9 +70,11 @@ build environment. Current evidence is deliberately narrower:
   it does not summarize unbuilt artifacts or claim whole-image reproducibility.
 
 With the public reference master, the initial `kernel.randstruct` label produced
-an early-startup triple fault in the x86_64 kernel. That label is retained only
-as a historical known-answer, not an approved build input. The active
-`kernel.randstruct.v2` alternative boots under full randstruct, and every image
+an early-startup triple fault in the x86_64 kernel. The `kernel.randstruct.v2`
+alternative booted the earlier image definitions, but did not boot both variants
+after seccomp filter support was enabled. Those labels remain historical known
+answers, not approved current build inputs. The active `kernel.randstruct.v3`
+alternative boots both current variants under full randstruct, and every image
 must pass its QEMU/closure runtime gate; deterministic input alone is not proof
 that a given random layout is valid.
 

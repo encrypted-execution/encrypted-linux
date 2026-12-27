@@ -72,11 +72,16 @@ if [ -d /work/build/alpine-toolchain/usr/x86_64-alpine-linux-musl ]; then
     cp -a /work/build/alpine-toolchain/usr/x86_64-alpine-linux-musl "${ROOT}/usr/"
 fi
 
-# But re-overlay our overkill kernel headers (asm/unistd_64.h with our
-# 64-bit ULL values) so gcc-compiled programs see the right __NR_*.
+# Re-overlay the actual overkill UAPI headers. Then restore the musl
+# bits/syscall.h as the last header operation: the Alpine copy above supplies
+# canonical open/openat, whereas in-VM GCC code must use the same raw mappings
+# as the host-side musl-gcc build.
 cp -a /work/build/overkill/sysroot/usr/include/asm "${ROOT}/usr/include/" 2>/dev/null || true
 cp -a /work/build/overkill/sysroot/usr/include/asm-generic "${ROOT}/usr/include/" 2>/dev/null || true
 cp -a /work/build/overkill/sysroot/usr/include/linux "${ROOT}/usr/include/" 2>/dev/null || true
+test -s /work/build/overkill/sysroot/usr/include/bits/syscall.h
+cp /work/build/overkill/sysroot/usr/include/bits/syscall.h "${ROOT}/usr/include/bits/syscall.h"
+cmp /work/build/overkill/sysroot/usr/include/bits/syscall.h "${ROOT}/usr/include/bits/syscall.h"
 
 # Symlink /bin/gcc -> /usr/bin/gcc for convenience.
 ln -sf /usr/bin/gcc "${ROOT}/bin/gcc"

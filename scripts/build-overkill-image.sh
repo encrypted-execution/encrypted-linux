@@ -77,6 +77,10 @@ CONFIG_RD_GZIP=y
 CONFIG_BINFMT_ELF=y
 CONFIG_BINFMT_SCRIPT=y
 # Enabled runtime coverage for seccomp errno and ptrace suppression.
+# In Linux 6.6, SECCOMP_FILTER is a hidden def_bool dependent on NET:
+# HAVE_ARCH_SECCOMP_FILTER && SECCOMP && NET. Be explicit about all three
+# required inputs; tinyconfig otherwise drops the SECCOMP_FILTER assignment.
+CONFIG_NET=y
 CONFIG_SECCOMP=y
 CONFIG_SECCOMP_FILTER=y
 # GCC plugins + randstruct full mode (Linux struct layout randomization).
@@ -104,6 +108,11 @@ if ! grep -q "^CONFIG_RANDSTRUCT_FULL=y" .config; then
     scripts/config --enable RANDSTRUCT_FULL
     yes "" | make oldconfig >/dev/null 2>&1
 fi
+# Do not trust assignments that Kconfig may have silently discarded.
+for symbol in NET SECCOMP SECCOMP_FILTER; do
+    grep -qx "CONFIG_${symbol}=y" .config \
+        || { echo "required effective kernel config missing: CONFIG_${symbol}=y"; exit 1; }
+done
 echo "Effective randstruct config:"
 grep -E "^CONFIG_(GCC_PLUGIN|RANDSTRUCT)" .config | head -6
 

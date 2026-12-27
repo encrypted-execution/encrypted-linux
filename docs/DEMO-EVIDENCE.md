@@ -202,16 +202,17 @@ plugin. Both paths produce the same mangled output by design.
 a seed derived from our master:
 
 ```
-HMAC-SHA256(raw 32-byte ./seed key, "kernel.randstruct.v2") =
-  8f586877f520ff44f0c745696bda93a3165776a47020407c8b80131216347a3c
+HMAC-SHA256(raw 32-byte ./seed key, "kernel.randstruct.v3") =
+  45ddd177df156bb124f4af8c37222784f833ccc644c8d2195c6da538b4f279f2
 ```
 
 The full 64-hex seed is installed at Linux 6.6.30's
 `scripts/basic/randstruct.seed` **after `make prepare`** so the forced generator
 cannot overwrite it first. The unversioned `kernel.randstruct` seed produced an
-early-startup triple fault locally; v2 is used because its full-randstruct build
-boots correctly. Current build checks compare the retained input and embedded
-`scripts/gcc-plugins/randomize_layout_seed.h`, require a byte-identical
+early-startup triple fault locally; v2 booted the earlier definitions but not
+both seccomp-capable variants. v3 is used because both current full-randstruct
+images boot correctly. Current build checks compare the retained input and
+embedded `scripts/gcc-plugins/randomize_layout_seed.h`, require a byte-identical
 `kernel/fork.o` same-seed rebuild, and rely on the subsequent QEMU/closure gate.
 Verification is:
 

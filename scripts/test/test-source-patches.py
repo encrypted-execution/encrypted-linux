@@ -128,7 +128,12 @@ def test_randstruct_input_order() -> None:
         verify = text.index("cmp /work/build/generated/randstruct.seed scripts/basic/randstruct.seed", build)
         header_reset = text.index("rm -f scripts/gcc-plugins/randomize_layout_seed.h", install)
         assert clean < prep < install < header_reset < build < verify, name
+        for needed in ("CONFIG_NET=y", "CONFIG_SECCOMP=y", "CONFIG_SECCOMP_FILTER=y"):
+            assert needed in text, f'{name}: missing filter-mode prerequisite {needed}'
+        assert 'for symbol in NET SECCOMP SECCOMP_FILTER; do' in text, name
+        assert 'required effective kernel config missing' in text, name
         print(f"PASS {name}: forced seed generation precedes deterministic install; build output is verified")
+        print(f"PASS {name}: effective config must retain NET and seccomp filter support")
 
 
 def main() -> None:
@@ -138,6 +143,18 @@ def main() -> None:
         test_kernel(tmp / "kernel")
         test_musl_required_counts(tmp / "musl")
     test_randstruct_input_order()
+    assembly = (SCRIPTS / 'assemble-overkill-gcc-initramfs.sh').read_text()
+    alpine = assembly.index('cp -a /work/build/alpine-toolchain/usr/include/')
+    kernel = assembly.index('cp -a /work/build/overkill/sysroot/usr/include/linux')
+    musl = assembly.index('cp /work/build/overkill/sysroot/usr/include/bits/syscall.h')
+    assert alpine < kernel < musl, 'scrambled musl bits/syscall.h must be last overlay'
+    print('PASS in-VM headers: Alpine first, overkill UAPI next, scrambled musl bits last')
+    closure = (SCRIPTS / 'test-closure.sh').read_text()
+    assert 'regs.orig_rax == (unsigned long long)__NR_open)' in closure
+    for syscall in ('__NR_openat', '__NR_open'):
+        bpf = f'BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (unsigned int){syscall}, 0, 1)'
+        assert bpf in closure, f'seccomp must use the native 32-bit value for {syscall}'
+    print('PASS suppression fixtures: musl open and openat; seccomp low-32-bit ABI')
     print("PASS all focused source-patch tests")
 
 if __name__ == "__main__":
