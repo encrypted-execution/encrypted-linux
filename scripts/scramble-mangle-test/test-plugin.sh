@@ -79,9 +79,17 @@ gcc -fno-pie -c libthing.c -o "${WORK}/libthing.stock.o"
 plugin_sym="$(nm "${WORK}/libthing.plugin.o"   | awk '/compute__abi_/{print $3}')"
 postp_sym="$(nm  "${WORK}/libthing.postpass.o" | awk '/compute__abi_/{print $3}')"
 if [ -n "${plugin_sym}" ] && [ "${plugin_sym}" = "${postp_sym}" ]; then
-    pass "plugin and post-pass agree on tag: ${plugin_sym}"
+    pass "plugin and post-pass agree on function tag: ${plugin_sym}"
 else
     fail "plugin / post-pass disagree: plugin=${plugin_sym}  postpass=${postp_sym}"
+fi
+plugin_data="$(nm "${WORK}/libthing.plugin.o" | awk '/[[:space:]]shared_counter__abi_[0-9a-f]{8}$/{print $NF}')"
+postp_data="$(nm "${WORK}/libthing.postpass.o" | awk '/[[:space:]]shared_counter__abi_[0-9a-f]{8}$/{print $NF}')"
+main_data="$(nm "${WORK}/main.plugin.o" | awk '/[[:space:]]shared_counter__abi_[0-9a-f]{8}$/{print $NF}')"
+if [ -n "${plugin_data}" ] && [ "${plugin_data}" = "${postp_data}" ] && [ "${plugin_data}" = "${main_data}" ]; then
+    pass "plugin and post-pass agree on exported data tag: ${plugin_data}"
+else
+    fail "exported data parity failed: plugin=${plugin_data} postpass=${postp_data} main=${main_data}"
 fi
 
 # ---- Three link cases via the plugin -----------------------------------------
@@ -119,6 +127,16 @@ if gcc -fno-pie -no-pie -o "${WORK}/mixed" \
     [ "${rc}" -eq 42 ] && pass "mixed binary exits 42" || fail "mixed binary exited ${rc}"
 else
     fail "mixed link failed (parity bug):"; sed 's/^/    /' "${WORK}/link3.err" >&2
+fi
+
+echo "== 32-bit destination collision must fail closed =="
+if gcc-13 -fplugin="${PLUGIN_SO}" -fno-pie -c collision.c -o "${WORK}/collision.plugin.o" 2>"${WORK}/collision.err"; then
+    fail "plugin emitted colliding destination symbols"
+elif grep -q '32-bit tag collision.*ef936ff9' "${WORK}/collision.err" && [ ! -e "${WORK}/collision.plugin.o" ]; then
+    pass "plugin rejected known collision_probe_* -> ef936ff9 collision"
+else
+    fail "plugin collision refusal lacked intended diagnostic or left output"
+    sed 's/^/    /' "${WORK}/collision.err" >&2
 fi
 
 # ---- Summary ----------------------------------------------------------------

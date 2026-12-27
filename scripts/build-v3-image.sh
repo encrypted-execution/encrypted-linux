@@ -58,11 +58,12 @@ KERNEL_SRC=/opt/linux \
 GENERATED=/work/build/generated \
     python3 /work/scripts/apply-v3-kernel-patches.py
 
-# Install randstruct seed.
-cp /work/build/generated/randstruct.seed scripts/gcc-plugins/randstruct.seed
+# Linux 6.6.30 consumes scripts/basic/randstruct.seed. Configuration and
+# Kbuild preparation happen first; the deterministic seed is installed just
+# before the real build so the forced generator cannot replace it.
+make mrproper >/dev/null 2>&1 || true
 
 # Kernel config.
-make mrproper >/dev/null 2>&1 || true
 make tinyconfig >/dev/null
 cat <<'KC' >> .config
 CONFIG_64BIT=y
@@ -71,6 +72,11 @@ CONFIG_BLK_DEV_INITRD=y
 CONFIG_RD_GZIP=y
 CONFIG_BINFMT_ELF=y
 CONFIG_BINFMT_SCRIPT=y
+# Filter-mode seccomp additionally requires NET in Linux 6.6; without it,
+# olddefconfig silently removes SECCOMP_FILTER and installs only a stub.
+CONFIG_NET=y
+CONFIG_SECCOMP=y
+CONFIG_SECCOMP_FILTER=y
 CONFIG_HAVE_GCC_PLUGINS=y
 CONFIG_GCC_PLUGINS=y
 CONFIG_GCC_PLUGIN_RANDSTRUCT=y
@@ -95,10 +101,31 @@ if ! grep -q "^CONFIG_RANDSTRUCT_FULL=y" .config; then
     scripts/config --enable RANDSTRUCT_FULL
     yes "" | make oldconfig >/dev/null 2>&1
 fi
+# Do not trust assignments that Kconfig may have silently discarded.
+for symbol in NET SECCOMP SECCOMP_FILTER; do
+    grep -qx "CONFIG_${symbol}=y" .config \
+        || { echo "required effective kernel config missing: CONFIG_${symbol}=y"; exit 1; }
+done
+
+# Kbuild's forced randstruct rule initially generates its own seed. Complete
+# preparation first, then replace the actual input and rebuild only the header
+# derived from it. A later cmp below proves the input was not overwritten.
+make prepare >/dev/null
+mkdir -p scripts/basic
+cp /work/build/generated/randstruct.seed scripts/basic/randstruct.seed
+cmp /work/build/generated/randstruct.seed scripts/basic/randstruct.seed
+rm -f scripts/gcc-plugins/randomize_layout_seed.h
 
 echo "=== Building bzImage ==="
 make -j$(nproc) bzImage 2>&1 | tail -3
 cp arch/x86/boot/bzImage /work/build/v3/bzImage
+cmp /work/build/generated/randstruct.seed scripts/basic/randstruct.seed
+mkdir -p /work/build/v3/randstruct
+cp .config /work/build/v3/randstruct/kernel.config
+cp scripts/basic/randstruct.seed /work/build/v3/randstruct/randstruct.seed
+test -s scripts/gcc-plugins/randomize_layout_seed.h
+cp scripts/gcc-plugins/randomize_layout_seed.h \
+    /work/build/v3/randstruct/randomize_layout_seed.h
 
 # Install kernel headers (with permuted errno + unistd).
 make INSTALL_HDR_PATH=/work/build/v3/sysroot/usr headers_install 2>&1 | tail -1
@@ -112,6 +139,8 @@ cd /opt/musl
 MUSL_SRC=/opt/musl \
 UNISTD_SEEDED=/work/build/generated/asm/unistd_seeded.h \
     python3 /work/scripts/patch-musl-overkill.py
+MUSL_SRC=/opt/musl GENERATED=/work/build/generated \
+    python3 /work/scripts/patch-musl-loader-closure.py
 
 # Apply v3 errno patch.
 MUSL_SRC=/opt/musl \

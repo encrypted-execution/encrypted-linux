@@ -58,7 +58,7 @@ WORD_POOL = [
 
 
 def derive_proc_seed(master: bytes) -> bytes:
-    return hmac.new(master, b"kernel.proc_schema", hashlib.sha256).digest()
+    return bytes.fromhex(seed_lib.derive("kernel.proc_schema", seed=master))
 
 
 def pick_unique_names(canonical: list[str], seed: bytes) -> dict[str, str]:

@@ -84,7 +84,7 @@ selftest mmap: ok
 selftest fork-wait: ok
 selftest pipe: ok
 selftest fnv1a=fabcf9c3
-SELFTEST PASS 6/6
+SELFTEST PASS 8/8
   -> selftest exit 0
 [closure] outsider-dyn:
 timeout: can't execute '/bin/outsider-dyn': Exec format error
@@ -121,42 +121,29 @@ the v2 in-VM-gcc image (below).
 
 The v2 image boots with Alpine's gcc bundled so you can compile inside
 the VM, using the scrambled musl as the system dynamic loader. It has
-the same per-build `EI_OSABI` exec gate as v3: every executable shipped
-in the image (busybox, hello, the musl loader, gcc, cc1, collect2, as,
-ld, ...) is stamped at build time by `scripts/stamp-elf-osabi-tree.py`,
-and the in-VM `ld` is a wrapper that stamps its output, so "compile
-inside the VM, run inside the VM" still works while stock binaries
-dropped onto the system — including dynamically-linked musl ones that
-would otherwise pick up the scrambled loader — are refused.
+the same per-build `EI_OSABI` identity as v3. Main executables are checked by
+the kernel, **and every object handed to musl's `map_library()` is checked
+before mapping**. That closes direct `ld-musl ... APP`, `DT_NEEDED`, `dlopen`,
+and `LD_PRELOAD` paths. Rejected preloads are fatal (upstream musl otherwise
+continues to main). Every intended in-closure `ET_EXEC` and `ET_DYN` object
+(executables, PIEs, loader, shared libraries) is stamped by
+`scripts/stamp-elf-osabi-tree.py`; the in-VM `ld` wrapper stamps executable and
+`-shared` outputs. Stock applications and stock libraries dropped onto the
+system are refused, while matching all-stamped equivalents work.
 
 ```
-$ bash scripts/test-closure.sh --kernel build/overkill/bzImage \
-      --initrd build/overkill/rootfs-gcc.cpio.gz --sysroot build/overkill/sysroot \
-      --stamp --in-vm-gcc --marker "hello from encrypted-linux OVERKILL"
-[closure] selftest:
-SELFTEST PASS 6/6
-[closure] outsider-dyn:
-timeout: can't execute '/bin/outsider-dyn': Exec format error
-[closure] outsider-static:
-timeout: can't execute '/bin/outsider-static': Exec format error
-[closure] outsider-raw:
-timeout: can't execute '/bin/outsider-raw': Exec format error
-[closure] outsider-static-stamped:
-Segmentation fault
-[closure] outsider-raw-stamped:
-Terminated
-[closure] vm-compile:                      # gcc INSIDE the VM, selftest.c
-  -> vm-compile exit 0
-[closure] vmselftest:                      # the in-VM-linked binary runs
-selftest fnv1a=fabcf9c3
-SELFTEST PASS 6/6
-  -> vmselftest exit 0
-== target: success test PASS (selftest vmselftest)
-== target: negative test PASS (outsider-dyn outsider-static outsider-raw outsider-static-stamped outsider-raw-stamped refused)
-== control: negative test correctly FAILS on the unprotected boot
-== control: success test correctly FAILS on the unprotected boot
-RESULT: PASS
+bash scripts/test-closure.sh --kernel build/overkill/bzImage \
+    --initrd build/overkill/rootfs-gcc.cpio.gz --sysroot build/overkill/sysroot \
+    --stamp --in-vm-gcc --marker "hello from encrypted-linux OVERKILL"
 ```
+
+The current assertions require `SELFTEST PASS 8/8`, independent vanilla
+counterfactuals, direct/static/raw failures, and intended `ENOEXEC` failures for
+unstamped direct-loader, `dlopen`, and preload cases. Their byte-identical
+stamped equivalents must run. The seccomp test requires `EACCES` and the ptrace
+test requires syscall suppression; both additionally prove the denied file was
+not created and that an allowed control open did create its file. These are CI
+requirements, not a pasted claim of a local run for every revision.
 
 Caveat specific to this image: because the in-VM toolchain is stock
 Alpine gcc whose output is made runnable by the stamp, a stock
@@ -192,14 +179,14 @@ layer is actually applied today (verified by `objdump` of the shipped
 | Layer | What it does | Seed label | Cardinality / mechanism | In image |
 |---|---|---|---|---|
 | **Kernel syscall dispatch** | Every syscall number is a 64-bit HMAC-derived value. Kernel binary-searches a sorted table to translate to canonical idx, then dispatches via `sys_call_table[]`. | `syscall.numbers` | **2⁶⁴** (1 in ~5×10¹⁶ chance per brute-force attempt) | v2, v3 |
-| **Kernel struct layouts** | `CONFIG_RANDSTRUCT_FULL` — Fisher-Yates per struct via the upstream GCC plugin. Different field offsets per build. | `kernel.randstruct` | 256-bit seed, per-struct shuffle | v2, v3 |
+| **Kernel struct layouts** | `CONFIG_RANDSTRUCT_FULL` — Fisher-Yates per struct via the upstream GCC plugin. Different field offsets per build. | `kernel.randstruct.v3` | 256-bit seed, per-struct shuffle; every layout also boot-tested | v2, v3 |
 | **musl libc syscall numbers** | `bits/syscall.h.in` rewritten with 64-bit `__NR_*ULL` values; 7 hand-patched x86_64 asm files use `movabsq` for 64-bit immediates. | (uses kernel `syscall.numbers`) | matches kernel | v2, v3 |
 | **GCC argument-register ABI** | `gcc/config/i386/i386.cc` patched to externalize `x86_64_int_parameter_registers[6]` to a seed-permuted header. First arg moves from `%rdi` to whatever the seed says. | `user.abi` + `x86_64.arg_regs` | 6! = 720 permutations | unit demo only (`make demo-gcc`) |
-| **Symbol mangling** | Every external C function gets `__abi_<8hex>` suffixed via GCC plugin OR objcopy post-pass. Stock binaries can't link against scrambled libs. | `user.abi` (per symbol) | per-symbol unique | unit demo only (`make demo-mangle`, `demo-plugin`) |
+| **Symbol mangling** | External C functions and variables get `__abi_<8hex>` via GCC plugin OR objcopy post-pass. Stock callers cannot resolve scrambled definitions. | `user.abi` (per symbol) | 32-bit tag; duplicate tags/full destinations rejected per input | unit demo only (`make demo-mangle`, `demo-plugin`) |
 | **ELF entry bridge** | musl's `_start` patched: `mov %rsp, %r<X>` where X is the seed's arg0 register. Bridges kernel→userspace canonical handoff to the scrambling-GCC's permuted C ABI. | (uses `user.abi`) | matches GCC | not in shipped images |
 | **Errno permutation** (v3) | UAPI `asm-generic/errno{,-base}.h` and musl's `bits/errno.h` replaced with a Fisher-Yates permutation of POSIX errno values. POSIX guarantees names, not numbers. | `kernel.errno` | 133! permutations (`>10²²⁵`) | v3 |
-| **ELF EI_OSABI gate** | Per-build byte (64-255) stamped into byte 7 of every shipping ELF. `binfmt_elf.c` patched to `return -ENOEXEC` if the byte doesn't match. | `elf.osabi` | 192 values | v2, v3 |
-| **/proc/[pid]/status field rename** (v3) | `fs/proc/task_mmu.c` literals rewritten: `VmPeak` → `Raths246`, `VmRSS` → `Zibble023`, etc. Fingerprinting/privesc tooling that scrapes `/proc` breaks. | `kernel.proc_schema` | per-field seed-derived | v3 |
+| **ELF EI_OSABI gates** | Per-build byte in every in-closure ELF. `binfmt_elf` checks main executables; musl checks every dynamic object before mapping, including direct-loader, preload, and `dlopen` paths. | `elf.osabi` | 192 values; readable identity marker, not a signature | v2, v3 |
+| **/proc/[pid]/status field rename** (v3) | `fs/proc/task_mmu.c` literals replaced with per-field HMAC-derived names. Fingerprinting/privesc tooling that scrapes canonical `/proc` names breaks. | `kernel.proc_schema` | per-field seed-derived | v3 |
 
 ### What each defends against
 
@@ -208,7 +195,7 @@ layer is actually applied today (verified by `objdump` of the shipped
 - **Symbol mangling** — attacker can't `LD_PRELOAD` a malicious `libc.so` with a `printf` override; the host binary doesn't reference `printf`, it references `printf__abi_<hex>`.
 - **Register-ABI permutation** — even if attacker constructs a ROP chain inside the scrambled libc, the gadgets' calling convention is wrong; `pop %rdi; ret` no longer loads arg0.
 - **Errno permutation** (v3) — exploit payloads that branch on errno values (e.g., `if (errno == EACCES) try_other_path()`) take the wrong branch; libc error-string tables look like garbage; CVE PoC scripts that grep for `ENOSYS` or `EPERM` in dmesg miss everything.
-- **ELF EI_OSABI gate** (v2 + v3) — any binary not stamped by this build's `scripts/stamp-elf-osabi.py` is rejected at exec time by the kernel. Stock-distro tools (`/bin/sh`, `python3`, attacker-uploaded ELFs) all fail before the loader runs.
+- **ELF EI_OSABI gates** (v2 + v3) — unstamped main executables fail at `exec`; unstamped dynamic objects also fail in musl even when invoked through an already-stamped main program or direct loader. Stock-distro tools and shared payloads cannot bypass identity merely by avoiding `execve`.
 - **/proc field rename** (v3) — process/memory-info-scraping tooling (privesc enumerators like `linpeas`, observability agents, fingerprinting scripts) sees an unknown schema and either errors out or reports zero/blank fields.
 
 ### What it doesn't defend against (honest framing)

@@ -209,7 +209,7 @@ def main() -> int:
 
     seed_bytes = seed_lib.read_seed()
     syscall_seed_hex = seed_lib.derive("syscall.numbers", seed=seed_bytes)
-    syscall_seed = syscall_seed_hex.encode("ascii")  # match gen-unistd convention
+    syscall_seed = seed_lib.decode_key_hex(syscall_seed_hex)
     seed_short = hashlib.sha256(seed_bytes).hexdigest()[:16]
 
     all_entries = parse_syscall_tbl(UPSTREAM_TBL)

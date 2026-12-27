@@ -62,14 +62,12 @@ LOOKUP_HEADER_SRC=/work/build/generated/asm/el_syscall_lookup.h \
 KERNEL_SRC=/opt/linux GENERATED=/work/build/generated V3_PATCHES=osabi \
     python3 /work/scripts/apply-v3-kernel-patches.py
 
-# Install our deterministic randstruct seed so struct-layout
-# randomization is per-encrypted-linux-build reproducible.
-echo "=== Install randstruct seed ==="
-cp /work/build/generated/randstruct.seed scripts/gcc-plugins/randstruct.seed
-echo "  $(head -c 16 scripts/gcc-plugins/randstruct.seed)..."
+# Linux 6.6.30 consumes scripts/basic/randstruct.seed. mrproper removes
+# that generated path, so configuration and Kbuild preparation happen first;
+# the deterministic seed is installed immediately before the real build below.
+make mrproper >/dev/null 2>&1 || make distclean >/dev/null 2>&1 || true
 
 # Standard kernel config (tinyconfig + serial/init essentials, same as before).
-make mrproper >/dev/null 2>&1 || make distclean >/dev/null 2>&1 || true
 make tinyconfig >/dev/null
 cat <<'KC' >> .config
 CONFIG_64BIT=y
@@ -78,6 +76,13 @@ CONFIG_BLK_DEV_INITRD=y
 CONFIG_RD_GZIP=y
 CONFIG_BINFMT_ELF=y
 CONFIG_BINFMT_SCRIPT=y
+# Enabled runtime coverage for seccomp errno and ptrace suppression.
+# In Linux 6.6, SECCOMP_FILTER is a hidden def_bool dependent on NET:
+# HAVE_ARCH_SECCOMP_FILTER && SECCOMP && NET. Be explicit about all three
+# required inputs; tinyconfig otherwise drops the SECCOMP_FILTER assignment.
+CONFIG_NET=y
+CONFIG_SECCOMP=y
+CONFIG_SECCOMP_FILTER=y
 # GCC plugins + randstruct full mode (Linux struct layout randomization).
 CONFIG_HAVE_GCC_PLUGINS=y
 CONFIG_GCC_PLUGINS=y
@@ -103,11 +108,51 @@ if ! grep -q "^CONFIG_RANDSTRUCT_FULL=y" .config; then
     scripts/config --enable RANDSTRUCT_FULL
     yes "" | make oldconfig >/dev/null 2>&1
 fi
+# Do not trust assignments that Kconfig may have silently discarded.
+for symbol in NET SECCOMP SECCOMP_FILTER; do
+    grep -qx "CONFIG_${symbol}=y" .config \
+        || { echo "required effective kernel config missing: CONFIG_${symbol}=y"; exit 1; }
+done
 echo "Effective randstruct config:"
 grep -E "^CONFIG_(GCC_PLUGIN|RANDSTRUCT)" .config | head -6
+
+# scripts/basic/Makefile has a FORCE rule that initially generates a random
+# seed when no .cmd record exists. Let `make prepare` finish that housekeeping
+# FIRST; replacing the input afterwards makes if_changed retain our seed while
+# the dependent randomize_layout_seed.h is rebuilt from it.
+make prepare >/dev/null
+cp /work/build/generated/randstruct.seed scripts/basic/randstruct.seed
+cmp /work/build/generated/randstruct.seed scripts/basic/randstruct.seed
+rm -f scripts/gcc-plugins/randomize_layout_seed.h
+echo "  master-derived randstruct input retained $(sha256sum scripts/basic/randstruct.seed | awk '{print $1}')"
+
 echo "=== Building bzImage ==="
 make -j$(nproc) bzImage 2>&1 | tail -3
 cp arch/x86/boot/bzImage /work/build/overkill/bzImage
+cmp /work/build/generated/randstruct.seed scripts/basic/randstruct.seed
+
+# Preserve current randstruct evidence and demonstrate layout-artifact
+# reproducibility using an actual seeded translation unit, not grep|head.
+RAND_EVIDENCE=/work/build/overkill/randstruct
+mkdir -p "$RAND_EVIDENCE"
+cp .config "$RAND_EVIDENCE/kernel.config"
+cp scripts/basic/randstruct.seed "$RAND_EVIDENCE/randstruct.seed"
+test -s scripts/gcc-plugins/randomize_layout_seed.h
+cp scripts/gcc-plugins/randomize_layout_seed.h "$RAND_EVIDENCE/randomize_layout_seed.h"
+test -s kernel/fork.o
+cp kernel/fork.o "$RAND_EVIDENCE/kernel-fork.first.o"
+make scripts/gcc-plugins/randomize_layout_seed.h >/dev/null
+cmp "$RAND_EVIDENCE/randomize_layout_seed.h" scripts/gcc-plugins/randomize_layout_seed.h
+rm -f kernel/fork.o kernel/.fork.o.cmd
+make -j$(nproc) kernel/fork.o >/dev/null
+cp kernel/fork.o "$RAND_EVIDENCE/kernel-fork.second.o"
+cmp "$RAND_EVIDENCE/kernel-fork.first.o" "$RAND_EVIDENCE/kernel-fork.second.o"
+{
+    sha256sum /work/build/generated/randstruct.seed scripts/basic/randstruct.seed
+    sha256sum "$RAND_EVIDENCE/randomize_layout_seed.h" scripts/gcc-plugins/randomize_layout_seed.h
+    sha256sum "$RAND_EVIDENCE/kernel-fork.first.o" kernel/fork.o
+} > "$RAND_EVIDENCE/reproduction.sha256"
+echo "RANDSTRUCT_REPRODUCIBLE: PASS (embedded header + kernel/fork.o same-seed rebuild)"
 make INSTALL_HDR_PATH=/work/build/overkill/sysroot/usr headers_install 2>&1 | tail -1
 
 echo "================================================="
@@ -119,6 +164,10 @@ cd /opt/musl
 MUSL_SRC=/opt/musl \
 UNISTD_SEEDED=/work/build/generated/asm/unistd_seeded.h \
     python3 /work/scripts/patch-musl-overkill.py
+
+# Gate every ldso mapping path, not only the kernel-side main executable.
+MUSL_SRC=/opt/musl GENERATED=/work/build/generated \
+    python3 /work/scripts/patch-musl-loader-closure.py
 
 # Build musl.
 make distclean >/dev/null 2>&1 || true

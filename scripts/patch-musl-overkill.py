@@ -45,13 +45,18 @@ def patch_syscall_h_in(path: Path, perm: dict[str, int]) -> int:
     out = []
     n = 0
     for line in src.splitlines():
-        m = re.match(r'(#define\s+__NR_)(\w+)(\s+)(\d+)(.*)', line)
-        if m and m.group(2) in perm:
-            out.append(f"{m.group(1)}{m.group(2)}{m.group(3)}"
-                       f"0x{perm[m.group(2)]:016x}ULL{m.group(5)}")
-            n += 1
-        else:
+        m = re.match(r'(#define\s+__NR_)(\w+)(\s+)(\d+|0x[0-9a-fA-F]+ULL)(.*)', line)
+        if not m:
             out.append(line)
+            continue
+        name = m.group(2)
+        if name not in perm:
+            raise ValueError(f"{path}: required __NR_{name} has no generated 64-bit mapping")
+        expected = f"0x{perm[name]:016x}ULL"
+        if m.group(4).startswith("0x") and m.group(4) != expected:
+            raise ValueError(f"{path}: __NR_{name} has a stale/conflicting value {m.group(4)}")
+        out.append(f"{m.group(1)}{name}{m.group(3)}{expected}{m.group(5)}")
+        n += 1
     path.write_text("\n".join(out) + "\n")
     return n
 
@@ -89,6 +94,10 @@ def patch_asm(path: Path, canonical_num: int, new_u64: int) -> bool:
         )
         new_src, count = pat2.subn(new_inst, src, count=1)
     if count == 0:
+        # Exact idempotent reapplication is allowed; an unrecognised or
+        # partially transformed instruction is not.
+        if new_inst in src:
+            return True
         return False
     path.write_text(new_src)
     return True
@@ -105,21 +114,32 @@ def main() -> int:
 
     # Rewrite syscall.h.in.
     sh = MUSL_SRC / "arch/x86_64/bits/syscall.h.in"
-    n = patch_syscall_h_in(sh, perm)
-    print(f"  {sh}: {n} __NR_* rewritten to ULL hex")
+    # musl 1.2.5 has 363 native defines. The generated Linux 6.6 table has
+    # two newer names absent from this pinned musl header; every header row
+    # itself is nevertheless required to have a mapping and an exact value.
+    try:
+        n = patch_syscall_h_in(sh, perm)
+    except ValueError as exc:
+        sys.exit(f"FATAL: {exc}")
+    if n != 363:
+        sys.exit(f"FATAL: {sh}: required exactly 363 rewritten/verified defines, got {n}")
+    print(f"  {sh}: {n} __NR_* rewritten/verified as ULL hex")
 
-    # Rewrite the 7 hardcoded asm sites.
+    # All seven hardcoded asm sites are mandatory. No SKIP/FAIL-and-success:
+    # a partial musl upgrade must stop the image build.
     for rel, name, canon in HARDCODED:
         if name not in perm:
-            print(f"  SKIP {rel}: {name} not in map", file=sys.stderr)
-            continue
+            sys.exit(f"FATAL {rel}: required {name} not in generated map")
         path = MUSL_SRC / rel
         if not path.is_file():
-            print(f"  SKIP {rel}: missing", file=sys.stderr)
-            continue
-        ok = patch_asm(path, canon, perm[name])
-        status = "OK" if ok else "FAIL"
-        print(f"  {rel}: {name} (canonical {canon}) -> 0x{perm[name]:016x}  [{status}]")
+            sys.exit(f"FATAL {rel}: required assembly site missing")
+        try:
+            ok = patch_asm(path, canon, perm[name])
+        except OSError as exc:
+            sys.exit(f"FATAL {rel}: {exc}")
+        if not ok:
+            sys.exit(f"FATAL {rel}: could not rewrite/verify {name} (canonical {canon})")
+        print(f"  {rel}: {name} (canonical {canon}) -> 0x{perm[name]:016x}  [OK]")
 
     return 0
 

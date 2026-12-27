@@ -1,5 +1,12 @@
 # DEMO-EVIDENCE.md
 
+> **Historical archive.** These captured commands, numbers, and logs predate the
+> current raw-key HMAC alignment, dynamic-loader closure, and strict CI
+> assertions. They were not rerun for those fixes and are not reproduction
+> claims for the current revision. Current guarantees come from executable CI
+> checks and newly generated manifests, not from the archived check counts or
+> numeric examples below.
+
 Captured terminal output proving the full encrypted-linux stack works
 end-to-end: kernel + musl + scrambling-GCC + bundled in-VM toolchain
 all built from a single master seed; binaries from one seed don't run
@@ -195,28 +202,29 @@ plugin. Both paths produce the same mangled output by design.
 a seed derived from our master:
 
 ```
-HMAC-SHA256(./seed, "kernel.randstruct") =
-  88109b515a893a785f6da7706dff2cdf...
+HMAC-SHA256(raw 32-byte ./seed key, "kernel.randstruct.v3") =
+  45ddd177df156bb124f4af8c37222784f833ccc644c8d2195c6da538b4f279f2
 ```
 
-This seed is installed at `scripts/gcc-plugins/randstruct.seed` in
-the kernel source tree before the build, so the GCC plugin produces a
-reproducible per-build struct layout permutation. Verified via:
+The full 64-hex seed is installed at Linux 6.6.30's
+`scripts/basic/randstruct.seed` **after `make prepare`** so the forced generator
+cannot overwrite it first. The unversioned `kernel.randstruct` seed produced an
+early-startup triple fault locally; v2 booted the earlier definitions but not
+both seccomp-capable variants. v3 is used because both current full-randstruct
+images boot correctly. Current build checks compare the retained input and
+embedded `scripts/gcc-plugins/randomize_layout_seed.h`, require a byte-identical
+`kernel/fork.o` same-seed rebuild, and rely on the subsequent QEMU/closure gate.
+Verification is:
 
 ```
-$ bash scripts/verify-randstruct.sh
-=== Build log evidence ===
-  CONFIG_GCC_PLUGINS=y
-  CONFIG_RANDSTRUCT_FULL=y
-  CONFIG_RANDSTRUCT=y
-  CONFIG_GCC_PLUGIN_RANDSTRUCT=y
-=== Confirm both defenses still operate (boot test) ===
-  hello from encrypted-linux OVERKILL (64-bit syscalls)!
-    -> exit 0
-  compile OK
-  compiled INSIDE the encrypted-linux VM!
-    -> exit 0
+bash scripts/verify-randstruct.sh --no-boot  # artifact evidence only
+bash scripts/verify-randstruct.sh           # artifacts + strict protected/vanilla closure
 ```
+
+Required positive markers are `RANDSTRUCT_EMBEDDED_SEED: PASS`,
+`RANDSTRUCT_CONFIG: PASS`, and `RANDSTRUCT_LAYOUT_REPRODUCIBLE: PASS`. The script
+fails on missing/current-mismatched artifacts rather than searching an optional
+historical build log. Issuing those commands is not itself a claim of a local run.
 
 ## Step 7 — In-VM compile (NEW)
 
@@ -238,8 +246,9 @@ compiled INSIDE the encrypted-linux VM!
   -> exit 0
 ```
 
-The resulting `/tmp/myhello` is statically linked against our overkill
-musl — same cross-host failure behavior as the pre-built `/bin/hello`.
+The current wrapper also stamps dynamic `-shared` outputs and executables.
+Every dependency it maps must carry the same OSABI; the binary's link mode can
+be inspected from the build artifact rather than inferred from this old log.
 
 ## Summary
 

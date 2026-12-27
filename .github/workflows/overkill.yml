@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install host tooling
         run: |
@@ -65,12 +65,20 @@ jobs:
           grep -q "compiled INSIDE the encrypted-linux VM" qemu-full.log
           echo "Full stack verified: boot + pre-built hello + in-VM compile + in-VM run."
 
-      - name: Verify randstruct artifacts
-        run: bash scripts/verify-randstruct.sh
+      - name: Verify randstruct artifacts and strict protected/vanilla closure
+        run: |
+          bash scripts/verify-randstruct.sh
+          python3 scripts/write-reproduction-manifest.py \
+              --output build/overkill/reproduction-manifest.json \
+              --artifact build/overkill/bzImage \
+              --artifact build/overkill/randstruct/kernel.config \
+              --artifact build/overkill/randstruct/randomize_layout_seed.h \
+              --artifact build/overkill/randstruct/kernel-fork.first.o \
+              --artifact build/overkill/randstruct/kernel-fork.second.o
 
       - name: Upload artifacts
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: overkill-full-stack
           path: |
@@ -82,5 +90,8 @@ jobs:
             build/generated/asm/el_syscall_lookup.h
             build/generated/randstruct.seed
             build/overkill-*.log
+            build/overkill/randstruct/
+            build/overkill/reproduction-manifest.json
+            build/closure-test/*.log
             qemu-full.log
           retention-days: 14

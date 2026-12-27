@@ -33,15 +33,15 @@ set -euo pipefail
 # Download binutils inside the container (don't pre-stage to keep
 # the image small).
 cd /opt
-if [ ! -d binutils ]; then
-    apk add --no-cache bzip2 >/dev/null 2>&1 || true
-    BU_VERSION=2.42
-    BU_URL=https://ftp.gnu.org/gnu/binutils/binutils-${BU_VERSION}.tar.xz
-    wget -q "${BU_URL}" -O /tmp/binutils.tar.xz
-    tar -xJf /tmp/binutils.tar.xz
-    mv binutils-${BU_VERSION} binutils
-    rm /tmp/binutils.tar.xz
-fi
+BU_VERSION=2.42
+BU_URL=https://ftp.gnu.org/gnu/binutils/binutils-${BU_VERSION}.tar.xz
+BU_SHA256=f6e4d41fd5fc778b06b7891457b3620da5ecea1006c6a4a41ae998109f85a800
+rm -rf /opt/binutils /tmp/binutils.tar.xz
+wget -q "${BU_URL}" -O /tmp/binutils.tar.xz
+echo "${BU_SHA256}  /tmp/binutils.tar.xz" | sha256sum -c -
+tar -xJf /tmp/binutils.tar.xz
+mv binutils-${BU_VERSION} binutils
+rm /tmp/binutils.tar.xz
 
 echo "=== Configure binutils (Alpine stock musl) ==="
 mkdir -p /tmp/bu-build && cd /tmp/bu-build

@@ -94,6 +94,34 @@ cat > "${W}/outsider.c" <<'EOF'
 #endif
 int main(void) { printf("OUTSIDER RAN: %s\n", NAME); return 0; }
 EOF
+cat > "${W}/dlopen-main.c" <<'EOF'
+#include <dlfcn.h>
+#include <stdio.h>
+int main(int argc, char **argv) {
+    if (argc != 2) return 64;
+    void *h = dlopen(argv[1], RTLD_NOW);
+    if (!h) { printf("DLOPEN ERROR: %s\n", dlerror()); return 40; }
+    const char *(*payload)(void) = (const char *(*)(void))dlsym(h, "payload_message");
+    if (!payload) { printf("DLOPEN ERROR: missing payload_message\n"); return 41; }
+    printf("DLOPEN RESULT: %s\n", payload());
+    return 0;
+}
+EOF
+cat > "${W}/payload.c" <<'EOF'
+#ifndef PAYLOAD_MESSAGE
+#define PAYLOAD_MESSAGE "missing-message"
+#endif
+const char *payload_message(void) { return PAYLOAD_MESSAGE; }
+EOF
+cat > "${W}/preload.c" <<'EOF'
+#include <stdio.h>
+#ifndef PRELOAD_MESSAGE
+#define PRELOAD_MESSAGE "missing-message"
+#endif
+__attribute__((constructor)) static void announce(void) {
+    printf("PRELOAD RAN: %s\n", PRELOAD_MESSAGE);
+}
+EOF
 cat > "${W}/outsider-raw.c" <<'EOF'
 /* Shellcode-style payload: no libc, canonical x86_64 syscall numbers. */
 static const char m[] = "OUTSIDER RAN: raw\n";
@@ -114,10 +142,95 @@ cat > "${W}/selftest.c" <<'EOF'
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <sys/syscall.h>
+#include <sys/prctl.h>
+#include <sys/ptrace.h>
+#include <sys/user.h>
+#include <linux/seccomp.h>
+#include <linux/filter.h>
+#include <stddef.h>
+#include <signal.h>
 static int pass, total;
 #define CHECK(name, cond) do { total++; if (cond) { pass++; \
     printf("selftest %s: ok\n", name); } else \
     printf("selftest %s: FAIL errno=%d\n", name, errno); } while (0)
+
+/* Runtime regression tests for do_syscall_x64's nr == -1 fast path.
+ * Both tests prove an allowed open works first, then prove the denied or
+ * suppressed open has no filesystem side effect (not merely a bad status). */
+static int ptrace_suppression_test(void) {
+    const char *allowed = "/tmp/ptrace-allowed";
+    const char *blocked = "/tmp/ptrace-suppressed";
+    unlink(allowed); unlink(blocked);
+    int fd = open(allowed, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+    int allow_ok = fd >= 0 && write(fd, "allowed", 7) == 7;
+    if (fd >= 0) close(fd);
+    pid_t child = fork();
+    if (child == 0) {
+        if (ptrace(PTRACE_TRACEME, 0, 0, 0) < 0) _exit(90);
+        raise(SIGSTOP);
+        fd = open(blocked, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+        if (fd >= 0) { write(fd, "BAD", 3); close(fd); }
+        _exit(0);
+    }
+    if (child < 0) return 0;
+    int status = 0, entry = 1, suppressed = 0, exited = 0;
+    if (waitpid(child, &status, 0) != child || !WIFSTOPPED(status)) return 0;
+    if (ptrace(PTRACE_SETOPTIONS, child, 0, PTRACE_O_TRACESYSGOOD) < 0) return 0;
+    if (ptrace(PTRACE_SYSCALL, child, 0, 0) < 0) return 0;
+    while (waitpid(child, &status, 0) == child) {
+        if (WIFEXITED(status) || WIFSIGNALED(status)) { exited = WIFEXITED(status) && WEXITSTATUS(status) == 0; break; }
+        if (!WIFSTOPPED(status)) break;
+        if (WSTOPSIG(status) == (SIGTRAP | 0x80)) {
+            if (entry) {
+                struct user_regs_struct regs;
+                if (ptrace(PTRACE_GETREGS, child, 0, &regs) < 0) return 0;
+                if (regs.orig_rax == (unsigned long long)__NR_openat ||
+                    regs.orig_rax == (unsigned long long)__NR_open) {
+                    if (ptrace(PTRACE_POKEUSER, child,
+                            (void *)offsetof(struct user, regs.orig_rax), (void *)-1L) < 0)
+                        return 0;
+                    suppressed++;
+                }
+            }
+            entry = !entry;
+        }
+        if (ptrace(PTRACE_SYSCALL, child, 0, 0) < 0) return 0;
+    }
+    struct stat st;
+    return allow_ok && exited && suppressed == 1 && stat(blocked, &st) < 0 && errno == ENOENT;
+}
+
+static int seccomp_errno_test(void) {
+    const char *allowed = "/tmp/seccomp-allowed";
+    const char *blocked = "/tmp/seccomp-errno";
+    unlink(allowed); unlink(blocked);
+    int fd = open(allowed, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+    int allow_ok = fd >= 0 && write(fd, "allowed", 7) == 7;
+    if (fd >= 0) close(fd);
+    struct sock_filter insns[] = {
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+        /* Classic seccomp only sees the LOW 32 bits of orig_ax. Compare both
+         * legacy open and openat in that native 32-bit representation, never
+         * the full 64-bit custom values. This fixture does not prove generic
+         * full-width syscall identity or collision-free seccomp matching. */
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (unsigned int)__NR_openat, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (unsigned int)__NR_open, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    };
+    struct sock_fprog prog = { .len = (unsigned short)(sizeof insns / sizeof insns[0]), .filter = insns };
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) < 0) return 0;
+    if (prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog) < 0) return 0;
+    errno = 0;
+    fd = open(blocked, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+    int denied = fd < 0 && errno == EACCES;
+    if (fd >= 0) close(fd);
+    struct stat st;
+    return allow_ok && denied && stat(blocked, &st) < 0 && errno == ENOENT;
+}
+
 int main(void) {
     static const char msg[] = "encrypted-linux closure roundtrip 0123456789";
     char buf[128] = {0};
@@ -143,6 +256,8 @@ int main(void) {
     int pfd[2]; char pb[8] = {0};
     CHECK("pipe", pipe(pfd) == 0 && write(pfd[1], "pipe!", 5) == 5
                   && read(pfd[0], pb, 5) == 5 && !memcmp(pb, "pipe!", 5));
+    CHECK("ptrace-suppression", ptrace_suppression_test());
+    CHECK("seccomp-errno", seccomp_errno_test());
     unsigned h = 2166136261u;
     for (size_t i = 0; i < sizeof msg; i++) { h ^= (unsigned char)buf[i]; h *= 16777619u; }
     printf("selftest fnv1a=%08x\n", h);
@@ -157,10 +272,13 @@ for b in b"encrypted-linux closure roundtrip 0123456789\0":
 print("%08x"%h)')
 
 echo "== building outsiders with stock Alpine gcc"
-docker run --rm --platform linux/amd64 -v "${REPO_ROOT}/${W}":/w alpine:3.20 sh -euc '
+docker run --rm --platform linux/amd64 -v "${REPO_ROOT}/${W}":/w alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc sh -euc '
     apk add -q gcc musl-dev busybox-static >/dev/null
     gcc -O2 -DNAME=\"dyn\"            /w/outsider.c -o /w/bin/outsider-dyn
     gcc -O2 -DNAME=\"static\" -static /w/outsider.c -o /w/bin/outsider-static
+    gcc -O2 /w/dlopen-main.c -ldl -o /w/bin/dlopen-main
+    gcc -O2 -shared -fPIC -DPAYLOAD_MESSAGE=\"outside-payload\" /w/payload.c -o /w/bin/libpayload-unstamped.so
+    gcc -O2 -shared -fPIC -DPRELOAD_MESSAGE=\"outside-preload\" /w/preload.c -o /w/bin/libpreload-unstamped.so
     gcc -O2 -static -nostdlib -fno-stack-protector /w/outsider-raw.c -o /w/bin/outsider-raw
     cp /bin/busybox.static /w/busybox-stock
     cp /lib/ld-musl-x86_64.so.1 /w/ld-musl-stock'
@@ -179,7 +297,22 @@ if [ "${STAMP}" = 1 ]; then
     cp "${W}/bin/outsider-static" "${W}/bin/outsider-static-stamped"
     cp "${W}/bin/outsider-raw"    "${W}/bin/outsider-raw-stamped"
     python3 scripts/stamp-elf-osabi.py "${W}/bin/outsider-static-stamped" "${W}/bin/outsider-raw-stamped"
+    # Exact-binary positive equivalents for dynamic closure tests.
+    cp "${W}/bin/outsider-dyn" "${W}/bin/closure-dyn"
+    cp "${W}/bin/dlopen-main" "${W}/bin/closure-dlopen-main"
+    cp "${W}/bin/libpayload-unstamped.so" "${W}/bin/libpayload-stamped.so"
+    cp "${W}/bin/libpreload-unstamped.so" "${W}/bin/libpreload-stamped.so"
+    python3 scripts/stamp-elf-osabi.py \
+        "${W}/bin/closure-dyn" "${W}/bin/closure-dlopen-main" \
+        "${W}/bin/libpayload-stamped.so" "${W}/bin/libpreload-stamped.so"
     OUTSIDERS="${OUTSIDERS} outsider-static-stamped outsider-raw-stamped"
+fi
+
+DYNAMIC_NEGATIVES=()
+DYNAMIC_POSITIVES=()
+if [ "${STAMP}" = 1 ] && [ "${IN_VM_GCC}" = 1 ]; then
+    DYNAMIC_NEGATIVES=(ldso-unstamped dlopen-unstamped preload-unstamped)
+    DYNAMIC_POSITIVES=(closure-dyn ldso-stamped dlopen-stamped preload-stamped)
 fi
 
 {
@@ -189,6 +322,19 @@ fi
     for b in selftest ${OUTSIDERS}; do
         echo "echo '[closure] ${b}:'"
         echo "/bin/busybox timeout 10 /bin/${b}; echo \"  -> ${b} exit \$?\""
+    done
+    for b in "${DYNAMIC_NEGATIVES[@]}" "${DYNAMIC_POSITIVES[@]}"; do
+        echo "echo '[closure] ${b}:'"
+        case "${b}" in
+            ldso-unstamped) cmd='/lib/ld-musl-x86_64.so.1 /bin/outsider-dyn';;
+            closure-dyn) cmd='/bin/closure-dyn';;
+            ldso-stamped) cmd='/lib/ld-musl-x86_64.so.1 /bin/closure-dyn';;
+            dlopen-unstamped) cmd='/bin/closure-dlopen-main /bin/libpayload-unstamped.so';;
+            dlopen-stamped) cmd='/bin/closure-dlopen-main /bin/libpayload-stamped.so';;
+            preload-unstamped) cmd='/bin/busybox env LD_PRELOAD=/bin/libpreload-unstamped.so /bin/closure-dyn';;
+            preload-stamped) cmd='/bin/busybox env LD_PRELOAD=/bin/libpreload-stamped.so /bin/closure-dyn';;
+        esac
+        echo "/bin/busybox timeout 10 ${cmd}; echo \"  -> ${b} exit \$?\""
     done
     if [ "${IN_VM_GCC}" = 1 ]; then
         echo "echo '[closure] vm-compile:'"
@@ -201,7 +347,7 @@ fi
 
 # ── 3. Build the two initramfs images ──────────────────────────────
 cp "${INITRD}" "${W}/target-in.cpio.gz"
-docker run --rm --platform linux/amd64 -v "${REPO_ROOT}/${W}":/w alpine:3.20 sh -euc '
+docker run --rm --platform linux/amd64 -v "${REPO_ROOT}/${W}":/w alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc sh -euc '
     apk add -q cpio >/dev/null
     # scrambled target: original rootfs + test binaries, block after /proc mount
     rm -rf /t; mkdir /t; cd /t
@@ -242,11 +388,11 @@ success_assert() {  # log [binary...] ; returns 0 iff every check holds
     local log=$1 rc=0 c b sec; shift
     for b in "${@:-selftest}"; do
         sec=$(section "${log}" "${b}")
-        for c in file-roundtrip stat-size errno-ENOENT mmap fork-wait pipe; do
+        for c in file-roundtrip stat-size errno-ENOENT mmap fork-wait pipe ptrace-suppression seccomp-errno; do
             echo "${sec}" | grep -aqx "selftest ${c}: ok" || { echo "  - ${b}: line 'selftest ${c}: ok' missing"; rc=1; }
         done
         echo "${sec}" | grep -aqx "selftest fnv1a=${EXPECTED_FNV}" || { echo "  - ${b}: checksum != host-computed ${EXPECTED_FNV}"; rc=1; }
-        echo "${sec}" | grep -aqx "SELFTEST PASS 6/6" || { echo "  - ${b}: 'SELFTEST PASS 6/6' missing"; rc=1; }
+        echo "${sec}" | grep -aqx "SELFTEST PASS 8/8" || { echo "  - ${b}: 'SELFTEST PASS 8/8' missing"; rc=1; }
         echo "${sec}" | grep -aqx "  -> ${b} exit 0" || { echo "  - ${b}: did not exit 0"; rc=1; }
     done
     grep -aqx "busybox-check: scrambled = 42" "${log}" || { echo "  - in-closure busybox sed output wrong"; rc=1; }
@@ -270,6 +416,71 @@ negative_assert() {  # log ; returns 0 iff every outsider was genuinely refused
     return ${rc}
 }
 
+ldso_negative_assert() {  # target must reject identity before mapping, with ENOEXEC evidence
+    local rc=0 b sec forbidden
+    for b in "${DYNAMIC_NEGATIVES[@]}"; do
+        sec=$(section "$1" "${b}")
+        case "${b}" in
+            ldso-unstamped) forbidden='OUTSIDER RAN';;
+            dlopen-unstamped) forbidden='DLOPEN RESULT';;
+            preload-unstamped) forbidden='PRELOAD RAN|OUTSIDER RAN';;
+        esac
+        if [ -z "${sec}" ]; then
+            echo "  - ${b}: no output block"; rc=1; continue
+        fi
+        if echo "${sec}" | grep -aqE "${forbidden}"; then
+            echo "  - ${b}: forbidden object executed"; rc=1
+        fi
+        if echo "${sec}" | grep -aqx "  -> ${b} exit 0"; then
+            echo "  - ${b}: unexpectedly exited 0"; rc=1
+        elif ! echo "${sec}" | grep -aqE "  -> ${b} exit [1-9][0-9]*$"; then
+            echo "  - ${b}: missing nonzero exit evidence"; rc=1
+        fi
+        if ! echo "${sec}" | grep -aqF "encrypted-linux: EI_OSABI identity refusal (ENOEXEC)"; then
+            echo "  - ${b}: no gate-specific ENOEXEC identity-refusal evidence"; rc=1
+        fi
+        if echo "${sec}" | grep -aqE "No such file or directory|: not found"; then
+            echo "  - ${b}: missing-file refusal is not a valid closure test"; rc=1
+        fi
+    done
+    return ${rc}
+}
+
+ldso_positive_assert() {
+    local rc=0 b sec
+    for b in "${DYNAMIC_POSITIVES[@]}"; do
+        sec=$(section "$1" "${b}")
+        echo "${sec}" | grep -aqx "  -> ${b} exit 0" || { echo "  - ${b}: positive equivalent did not exit 0"; rc=1; }
+        case "${b}" in
+            closure-dyn|ldso-stamped)
+                echo "${sec}" | grep -aqx "OUTSIDER RAN: dyn" || { echo "  - ${b}: stamped main output missing"; rc=1; };;
+            dlopen-stamped)
+                echo "${sec}" | grep -aqx "DLOPEN RESULT: outside-payload" || { echo "  - ${b}: stamped dlopen payload output missing"; rc=1; };;
+            preload-stamped)
+                echo "${sec}" | grep -aqx "PRELOAD RAN: outside-preload" || { echo "  - ${b}: stamped preload output missing"; rc=1; }
+                echo "${sec}" | grep -aqx "OUTSIDER RAN: dyn" || { echo "  - ${b}: stamped main output missing"; rc=1; };;
+        esac
+    done
+    return ${rc}
+}
+
+ldso_control_assert() {
+    local rc=0 b sec
+    for b in "${DYNAMIC_NEGATIVES[@]}"; do
+        sec=$(section "$1" "${b}")
+        echo "${sec}" | grep -aqx "  -> ${b} exit 0" || { echo "  - control ${b}: unstamped case did not exit 0"; rc=1; }
+        case "${b}" in
+            ldso-unstamped)
+                echo "${sec}" | grep -aqx "OUTSIDER RAN: dyn" || { echo "  - control ${b}: direct-loader outsider did not run"; rc=1; };;
+            dlopen-unstamped)
+                echo "${sec}" | grep -aqx "DLOPEN RESULT: outside-payload" || { echo "  - control ${b}: unstamped dlopen did not run"; rc=1; };;
+            preload-unstamped)
+                echo "${sec}" | grep -aqx "PRELOAD RAN: outside-preload" || { echo "  - control ${b}: unstamped preload did not run"; rc=1; };;
+        esac
+    done
+    return ${rc}
+}
+
 # ── 4. Scrambled target ────────────────────────────────────────────
 echo "== booting SCRAMBLED target ${KERNEL}"
 boot "${KERNEL}" "${W}/target.cpio.gz" "${W}/target.log"
@@ -287,11 +498,17 @@ if success_assert "${W}/target.log" ${SUCCESS_BINS}; then echo "== target: succe
 else bad "target: success test"; fi
 if negative_assert "${W}/target.log"; then echo "== target: negative test PASS (${OUTSIDERS# } refused)"
 else bad "target: negative test"; fi
+if [ ${#DYNAMIC_NEGATIVES[@]} -gt 0 ]; then
+    if ldso_negative_assert "${W}/target.log"; then echo "== target: direct-loader/dlopen/preload identity refusals PASS"
+    else bad "target: dynamic loader closure negatives"; fi
+    if ldso_positive_assert "${W}/target.log"; then echo "== target: stamped dynamic positives PASS"
+    else bad "target: dynamic loader closure positives"; fi
+fi
 
 # ── 5. Vanilla control ─────────────────────────────────────────────
 if [ "${CONTROL}" = 1 ]; then
     echo "== fetching vanilla kernel (Alpine 3.20 linux-virt)"
-    docker run --rm --platform linux/amd64 -v "${REPO_ROOT}/${W}":/w alpine:3.20 sh -euc '
+    docker run --rm --platform linux/amd64 -v "${REPO_ROOT}/${W}":/w alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc sh -euc '
         apk add -q linux-virt >/dev/null 2>&1; cp /boot/vmlinuz-virt /w/vmlinuz-vanilla
         ls /lib/modules'
     echo "== booting VANILLA control (stock kernel, stock busybox + musl loader, same binaries, same block)"
@@ -306,6 +523,11 @@ if [ "${CONTROL}" = 1 ]; then
             bad "control: ${b} did not print 'OUTSIDER RAN: ${n}' + exit 0 on the vanilla target"
         fi
     done
+    if [ ${#DYNAMIC_NEGATIVES[@]} -gt 0 ]; then
+        if ldso_control_assert "${W}/control.log" && ldso_positive_assert "${W}/control.log"; then
+            echo "== control: dynamic closure binaries and their stamped equivalents execute on vanilla"
+        else bad "control: dynamic-loader counterfactuals"; fi
+    fi
     echo "== control: running the SAME negative assertion on the unprotected boot:"
     if negative_assert "${W}/control.log"; then
         bad "control: negative test PASSES on the unprotected boot — it cannot detect anything"

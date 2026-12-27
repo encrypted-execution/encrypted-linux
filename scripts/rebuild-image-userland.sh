@@ -24,26 +24,24 @@ echo "=== Patching musl (syscall.h.in + 7 .s files) ==="
 echo "================================================="
 cd /opt/musl
 
-# Restore upstream copies of the files we'll patch (in case a prior
-# run left them in some state). musl ships these files in its tarball;
-# we don't need git. Just refetch them from upstream as a known-good
-# baseline.
-echo "(restoring upstream musl source files via curl)"
+# Restore only from the SHA256-verified archive retained by the image build.
+# There is deliberately no network fallback and no unverified on-disk fallback.
+ARCHIVE=/opt/musl-1.2.5-verified.tar.gz
+test -f "$ARCHIVE" || { echo "FATAL: verified musl restoration archive missing"; exit 1; }
+echo "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4  $ARCHIVE" | sha256sum -c -
+RESTORE_LIST=/tmp/musl-restore-list
+: > "$RESTORE_LIST"
 for f in arch/x86_64/bits/syscall.h.in \
          src/thread/x86_64/__set_thread_area.s \
          src/thread/x86_64/__unmapself.s \
          src/process/x86_64/vfork.s \
          src/signal/x86_64/restore.s \
-         src/thread/x86_64/clone.s ; do
-    url="https://git.musl-libc.org/cgit/musl/plain/${f}?h=v1.2.5"
-    echo "  fetching ${f}..."
-    if ! curl -fsSL --max-time 30 "${url}" -o "/opt/musl/${f}.new"; then
-        echo "  WARN: failed to refetch ${f} — using current on-disk copy"
-        rm -f "/opt/musl/${f}.new"
-    else
-        mv "/opt/musl/${f}.new" "/opt/musl/${f}"
-    fi
+         src/thread/x86_64/clone.s \
+         ldso/dynlink.c ; do
+    printf 'musl-1.2.5/%s\n' "$f" >> "$RESTORE_LIST"
 done
+tar -xzf "$ARCHIVE" -C /opt/musl --strip-components=1 -T "$RESTORE_LIST"
+echo "restored $(wc -l < "$RESTORE_LIST") musl files from the verified archive"
 
 # Now apply our patch.
 MUSL_SRC=/opt/musl \

@@ -92,6 +92,27 @@ else
     sed 's/^/    /' "${WORK}/link3.err" >&2
 fi
 
+# ---- Exported data parity and deterministic destination-collision refusal --
+echo "== Exported variables use matching tags =="
+lib_data=$(nm "${WORK}/libthing.scr.o" | awk '/[[:space:]]shared_counter__abi_[0-9a-f]{8}$/{print $NF}')
+main_data=$(nm "${WORK}/main.scr.o" | awk '/[[:space:]]shared_counter__abi_[0-9a-f]{8}$/{print $NF}')
+if [ -n "${lib_data}" ] && [ "${lib_data}" = "${main_data}" ]; then
+    pass "exported function+data definitions/references use parity tags (${lib_data})"
+else
+    fail "exported data parity missing: definition=${lib_data} reference=${main_data}"
+fi
+
+echo "== 32-bit destination collision must fail closed =="
+cc -o "${WORK}/collision.stock.o" collision.c
+if "${MANGLE}" "${WORK}/collision.stock.o" "${WORK}/collision.scr.o" "$(cat "${SEED_FILE}")" 2>"${WORK}/collision.err"; then
+    fail "colliding destination symbols were silently emitted"
+elif grep -q '32-bit tag collision.*ef936ff9' "${WORK}/collision.err" && [ ! -e "${WORK}/collision.scr.o" ]; then
+    pass "post-pass rejected known collision_probe_* -> ef936ff9 collision"
+else
+    fail "collision refusal lacked intended diagnostic or left output"
+    sed 's/^/    /' "${WORK}/collision.err" >&2
+fi
+
 # ---- Summary ----------------------------------------------------------------
 echo
 echo "============================================="

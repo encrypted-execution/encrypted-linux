@@ -1,18 +1,15 @@
 #!/usr/bin/env python3
 """
-scripts/stamp-elf-osabi-tree.py — stamp every ELF *executable* under a
-root directory with this build's EI_OSABI byte, so the kernel's exec
-gate (fs/binfmt_elf.c, see apply-v3-kernel-patches.py) lets it run.
+scripts/stamp-elf-osabi-tree.py — stamp every in-closure ELF object
+under a root directory with this build's EI_OSABI byte.
 
 Stamped:
   - ET_EXEC files (static / non-PIE executables)
-  - ET_DYN files that have a PT_INTERP segment (PIE executables)
-  - any extra paths given with --also (e.g. the musl dynamic loader,
-    which is ET_DYN without PT_INTERP but can be exec'd directly)
-Left alone: relocatable objects (.o, .a members) and ordinary shared
-libraries — the gate only checks the main executable, and leaving
-link inputs untouched keeps binutils' view of them canonical.
-Symlinks are skipped (their targets are visited directly).
+  - every ET_DYN file: PIE executables, the musl loader, and shared
+    libraries used via dependencies, LD_PRELOAD, or dlopen()
+Left alone: ET_REL link inputs (.o and .a members) and non-ELF data.
+The kernel checks main executables; musl's map_library checks every dynamic
+object before mapping it. Symlinks are skipped (targets are visited directly).
 
 Usage:
     python3 stamp-elf-osabi-tree.py <root> [--also <path-under-root> ...]
@@ -31,23 +28,10 @@ OSABI_FILE = HERE.parent / "build" / "generated" / "elf_osabi.txt"
 ET_EXEC, ET_DYN, PT_INTERP = 2, 3, 3
 
 
-def is_executable_elf(data: bytes) -> bool:
+def is_closure_elf(data: bytes) -> bool:
     if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
         return False  # only ELF64 little-endian (x86_64)
-    e_type = struct.unpack_from("<H", data, 16)[0]
-    if e_type == ET_EXEC:
-        return True
-    if e_type != ET_DYN:
-        return False
-    e_phoff = struct.unpack_from("<Q", data, 32)[0]
-    e_phentsize, e_phnum = struct.unpack_from("<HH", data, 54)
-    for i in range(e_phnum):
-        off = e_phoff + i * e_phentsize
-        if off + 4 > len(data):
-            break
-        if struct.unpack_from("<I", data, off)[0] == PT_INTERP:
-            return True
-    return False
+    return struct.unpack_from("<H", data, 16)[0] in (ET_EXEC, ET_DYN)
 
 
 def stamp(path: Path, osabi: int) -> bool:
@@ -85,13 +69,13 @@ def main() -> int:
                 continue
             with open(p, "rb") as f:
                 head = f.read(4096)
-            if is_executable_elf(head) and stamp(p, osabi):
+            if is_closure_elf(head) and stamp(p, osabi):
                 n += 1
     for p in also:
         real = p.resolve() if not p.is_symlink() else (root / os.readlink(p).lstrip("/"))
         if real.is_file() and stamp(real, osabi):
             n += 1
-    print(f"  stamped {n} ELF executables under {root} with EI_OSABI 0x{osabi:02x}")
+    print(f"  stamped {n} in-closure ELF objects under {root} with EI_OSABI 0x{osabi:02x}")
     return 0
 
 

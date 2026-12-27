@@ -4,7 +4,7 @@
 #   1. boot encrypted-linux QEMU image with el_demo=auto
 #   2. show in-VM hello succeeds
 #   3. exit QEMU cleanly via poweroff -f from init
-#   4. run the same hello binary on stock ubuntu:24.04
+#   4. run the same hello binary on stock ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 #   5. show it segfaults
 #
 # Designed to be record-friendly with asciinema:
@@ -58,19 +58,30 @@ gtimeout 60 qemu-system-x86_64 \
     -kernel build/image/bzImage \
     -initrd build/image/rootfs.cpio.gz \
     -append "console=ttyS0 panic=5 loglevel=6 el_demo=auto" \
-    -nographic -no-reboot -accel tcg 2>&1 | \
-    awk '/====+|^encrypted-linux|^\[el_demo|^hello from|^reboot:|^Linux /' || true
+    -nographic -no-reboot -accel tcg >build/image/demo-target.log 2>&1 || true
+awk '/====+|^encrypted-linux|^\[el_demo|^hello from|^reboot:|^Linux /' build/image/demo-target.log
+grep -aFq "hello from inside encrypted-linux" build/image/demo-target.log || {
+    echo "same-binary target positive failed" >&2; exit 1;
+}
 sleep 1
 
-heading "STEP 3 — Same hello binary on stock ubuntu:24.04"
+heading "STEP 3 — Same hello binary on stock ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09"
 
 echo "$ docker run --rm --platform linux/amd64 \\"
-echo "      -v \$PWD/build/image:/w:ro ubuntu:24.04 /w/hello"
+echo "      -v \$PWD/build/image:/w:ro ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 /w/hello"
 echo
-docker run --rm --platform linux/amd64 \
+set +e
+stock_output=$(docker run --rm --platform linux/amd64 \
     -v "$PWD/build/image":/w:ro \
-    ubuntu:24.04 \
-    sh -c '/w/hello; echo "[stock ubuntu] exit=$?"' 2>&1
+    ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 \
+    /w/hello 2>&1)
+stock_rc=$?
+set -e
+printf '%s\n[stock ubuntu] exit=%d\n' "$stock_output" "$stock_rc"
+[ "$stock_rc" -ne 0 ] || { echo "SECURITY REGRESSION: stock exit 0" >&2; exit 1; }
+! printf '%s' "$stock_output" | grep -aFq "hello from inside encrypted-linux" || {
+    echo "SECURITY REGRESSION: stock success marker" >&2; exit 1;
+}
 sleep 1
 
 if [ -f build/image-seedB/bzImage ] && [ -f build/image-seedB/rootfs.cpio.gz ]; then

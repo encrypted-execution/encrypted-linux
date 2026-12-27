@@ -1,4 +1,5 @@
-/* libthing.c — defines compute(), called by main.c. */
+/* libthing.c — exported function and data parity fixtures. */
+int shared_counter = 20;
 int compute(int x) {
-    return x + x;
+    return x + x + shared_counter - 20;
 }

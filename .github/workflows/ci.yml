@@ -22,10 +22,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Docker buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Build encrypted-linux-test image
         run: |
@@ -69,6 +69,18 @@ jobs:
           grep -q "EL_SYSCALL_COUNT" build/generated/asm/el_syscall_lookup.h
           echo "Overkill generators: PASS"
 
+      - name: Source patch fail-closed and suppression structure tests
+        run: |
+          docker run --rm --user root -v "$PWD":/work -w /work encrypted-linux-test \
+              python3 scripts/test/test-source-patches.py
+          docker run --rm --user root -v "$PWD":/work -w /work encrypted-linux-test \
+              python3 scripts/test/test-supply-chain.py
+          python3 scripts/write-reproduction-manifest.py \
+              --output build/generated/reproduction-manifest.json \
+              --artifact build/generated/randstruct.seed \
+              --artifact build/generated/asm/el_syscall_lookup.h
+          python3 -m json.tool build/generated/reproduction-manifest.json >/dev/null
+
   # ──────────────────────────────────────────────────────────────────
   # Backend patch — verify the real GCC patch builds and produces a
   # cross-compiler that emits permuted register code.
@@ -78,7 +90,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build gcc-build staging image
         run: docker build -t encrypted-linux-gcc -f docker/Dockerfile.gcc-build .
@@ -103,7 +115,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install QEMU + coreutils (for gtimeout)
         run: |
@@ -122,11 +134,16 @@ jobs:
           set -o pipefail
           bash scripts/build-overkill-image.sh 2>&1 | tee build/overkill-build.log
 
-      - name: Verify randstruct in config
+      - name: Verify embedded randstruct seed and same-seed object reproducibility
         run: |
-          grep -q "^CONFIG_RANDSTRUCT_FULL=y" build/overkill-build.log \
-              || (echo "randstruct not enabled"; tail -50 build/overkill-build.log; exit 1)
-          echo "CONFIG_RANDSTRUCT_FULL=y confirmed in build log"
+          bash scripts/verify-randstruct.sh --no-boot
+          python3 scripts/write-reproduction-manifest.py \
+              --output build/overkill/reproduction-manifest.json \
+              --artifact build/overkill/bzImage \
+              --artifact build/overkill/randstruct/kernel.config \
+              --artifact build/overkill/randstruct/randomize_layout_seed.h \
+              --artifact build/overkill/randstruct/kernel-fork.first.o \
+              --artifact build/overkill/randstruct/kernel-fork.second.o
 
       - name: Assemble initramfs
         run: |
@@ -168,17 +185,22 @@ jobs:
           set +e
           docker run --rm --platform linux/amd64 \
               -v "$PWD/build/overkill":/w:ro \
-              ubuntu:24.04 \
+              ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 \
               sh -c '/w/hello' > stock.log 2>&1
           rc=$?
           echo "Stock ubuntu exit code: $rc"
           cat stock.log
-          # If stock exited 0 AND printed the success message, FAIL.
-          if [ $rc -eq 0 ] && grep -q "hello from encrypted-linux OVERKILL" stock.log; then
-              echo "SECURITY REGRESSION: overkill binary ran on stock ubuntu"
+          # Exit 0 always fails, even without a marker (e.g. silent no-op ABI).
+          if [ $rc -eq 0 ]; then
+              echo "SECURITY REGRESSION: overkill binary exited 0 on stock ubuntu"
               exit 1
           fi
-          echo "Cross-host failure confirmed (stock ubuntu rejected the binary)."
+          if grep -q "hello from encrypted-linux OVERKILL" stock.log; then
+              echo "SECURITY REGRESSION: overkill binary emitted its success marker"
+              exit 1
+          fi
+          # QEMU smoke above is the same-binary intended-target positive.
+          echo "Cross-host failure confirmed: nonzero exit and success marker absent."
 
       - name: Verify EI_OSABI exec gate patched into the kernel
         run: |
@@ -231,7 +253,7 @@ jobs:
 
       - name: Upload artifacts
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: overkill-image
           path: |
@@ -244,6 +266,9 @@ jobs:
             qemu-gcc.log
             build/generated/asm/unistd_seeded.h
             build/generated/asm/el_syscall_lookup.h
+            build/generated/randstruct.seed
+            build/overkill/randstruct/
+            build/overkill/reproduction-manifest.json
             qemu.log
           retention-days: 7
 
@@ -257,7 +282,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install QEMU + coreutils
         run: |
@@ -322,7 +347,7 @@ jobs:
 
       - name: Upload artifacts
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: v3-image
           path: |
@@ -331,6 +356,7 @@ jobs:
             build/v3/busybox
             build/v3/rootfs.cpio.gz
             build/v3-*.log
+            build/v3/randstruct/
             build/closure-test/*.log
             v3-qemu.log
           retention-days: 7

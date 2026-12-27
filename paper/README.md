@@ -24,11 +24,15 @@ compiled PDF grows from 11 to 12 pages.
 
 Contents:
 - `main.tex`, `refs.bib` — paper source (12 pp.)
-- `experiments/` — December 2026 bind-failure matrix and
+- `experiments/` — archived December 2026 bind-failure matrix and
   overhead runs: artifact sources (`hello.c`, `shim.c`, `rop.c`,
   `scraper.c`, `bench.c`) and raw QEMU logs for the stock,
   overkill, and v3 targets rebuilt from this repository
-  (Linux 6.6.30, musl 1.2.5, BusyBox 1.36.1, QEMU TCG).
+  (Linux 6.6.30, musl 1.2.5, BusyBox 1.36.1, QEMU TCG). These logs are
+  historical external-to-CI artifacts, not reproductions of revisions after
+  raw-key HMAC alignment and loader/suppression fixes. Current tests and
+  generated reproduction manifests are authoritative for current code; no
+  result is inferred merely because a historical log has the same test name.
 
 Build: `pdflatex main.tex && biber main && pdflatex main.tex &&
 pdflatex main.tex`.

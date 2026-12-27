@@ -52,8 +52,9 @@ calling convention is permuted in the compiler backend, external
 symbols are mangled per-build, kernel struct layouts are randomized
 with \texttt{CONFIG\_RANDSTRUCT\_FULL}, and --- in the current v3
 stack --- errno values are permuted, ELF files carry a per-build
-\texttt{EI\_OSABI} stamp the kernel enforces at \texttt{exec} time,
-and \texttt{/proc/[pid]/status} field names are renamed. Legitimate
+\texttt{EI\_OSABI} stamp enforced by the kernel at \texttt{exec} time
+and by musl before every dynamic-object mapping, and
+\texttt{/proc/[pid]/status} field names are renamed. Legitimate
 software rebuilt inside the closure runs normally, including
 software compiled inside the running system by a bundled toolchain.
 Software built outside the closure does not merely run badly; it
@@ -201,15 +202,24 @@ farm are out of scope.
 
 A single file, \texttt{seed}, holds 256 bits. Every scrambling
 layer derives its permutation via HMAC-SHA256 under a distinct
-label (\texttt{syscall.numbers}, \texttt{kernel.randstruct},
+label (\texttt{syscall.numbers}, \texttt{kernel.randstruct.v3},
 \texttt{user.abi}, \texttt{kernel.errno}, \texttt{elf.osabi},
 \texttt{kernel.proc\_schema}, \ldots), so layers are
 cryptographically separated but operationally one secret: replace
-the seed, rebuild, and every layer changes coherently. Same seed
-plus same source produces byte-identical builds, which keeps the
-system reproducible and auditable when the operator chooses to
-retain the seed: the defender can rebuild and verify exactly what
-is deployed.
+the seed, rebuild, and every layer changes coherently. Every HMAC key
+is the raw 32 bytes decoded from its 64-hex representation, including
+layered sub-seed keys. Generated maps and headers are deterministic
+functions of the seed and explicit inputs. Complete-image byte
+reproducibility additionally requires identical toolchains, packages,
+paths, and build environments; we do not infer it from seed equality.
+The retained evidence includes repeat generator comparisons and a
+same-seed byte-identical \texttt{kernel/fork.o} rebuild. Determinism alone,
+however, does not make every sampled layout safe: the original unversioned
+\texttt{kernel.randstruct} reference value produced an early-startup fault in
+local x86\_64 testing, whereas the current v2 derivation boots under full
+randstruct. Each resulting image therefore also requires runtime boot and
+closure verification rather than accepting a seed merely because it is
+reproducible.
 
 The seed is consumed only at build time. No shipped binary
 consults it at runtime; the permutations are baked into code,
@@ -340,9 +350,11 @@ plus QEMU smoke boot (including in-VM compilation) on schedule.
 \texttt{arch/x86/entry/common.c} consults a generated sorted table
 (\texttt{el\_syscall\_lookup.h}) before the canonical table.
 \texttt{CONFIG\_RANDSTRUCT\_FULL} uses the upstream GCC plugin with
-a seed derived from the master seed, installed into the kernel
-tree before building, so struct layouts are reproducible per
-build. The v3 patches replace errno UAPI headers with the permuted
+a seed derived from the master seed, installed at Linux 6.6.30's
+actual \texttt{scripts/basic/randstruct.seed} input after
+\texttt{mrproper}. The build checks equality with the embedded
+\texttt{randomize\_layout\_seed.h} and preserves a same-seed object
+rebuild comparison. The v3 patches replace errno UAPI headers with the permuted
 values, add the \texttt{EI\_OSABI} check to \texttt{binfmt\_elf},
 and rewrite the field-name literals in
 \texttt{fs/proc/task\_mmu.c}.
@@ -352,14 +364,24 @@ and rewrite the field-name literals in
 patched to load them with \texttt{movabsq}. Errno definitions in
 \texttt{bits/errno.h} take the same permutation as the kernel.
 musl serves as the system dynamic loader
-(\texttt{/lib/ld-musl-x86\_64.so.1}) in the initramfs.
+(\texttt{/lib/ld-musl-x86\_64.so.1}) in the initramfs. Its common
+\texttt{map\_library} path rejects short, malformed, or mismatched
+build identity with \texttt{ENOEXEC} before any file-backed mapping,
+covering a direct loader argument, dependencies, \texttt{dlopen}, and
+\texttt{LD\_PRELOAD}; preload failure is fatal rather than upstream
+musl's skip-and-continue behavior, so the main program cannot run after
+an identity refusal. Every intended in-closure \texttt{ET\_DYN} object
+is stamped accordingly.
 
 \textbf{Toolchain.} The scrambling GCC is built from a backend
 patch (\texttt{patches/scramble-gcc-v0.patch}) plus a symbol-mangling
-plugin; a post-pass mangler (\texttt{objcopy}-based) produces
-byte-identical symbol output, and both paths are unit-tested
-(12/12 plugin checks, 5/5 post-pass checks, 9/9 arg-register
-checks, 19 unit checks in the demo target overall). The bootable
+plugin; a post-pass mangler (\texttt{objcopy}-based) produces the
+same mangled symbol names for functions and externally visible
+variables, and both conservatively reject duplicate 32-bit tags as
+well as full-destination collisions (checked per object/translation
+unit; differently prefixed full names cannot alias from a tag collision
+alone). We do not claim that
+whole objects from these two compiler paths are byte-identical. The bootable
 image bundles a working toolchain: the auto-demo compiles
 \texttt{hello.c} \emph{inside} the running VM and executes the
 result, which is the closure property in miniature --- the system
@@ -374,13 +396,16 @@ toolchain rootfs is 70\,MB (repository STATE.md, May 2026).
 \section{Evaluation}
 \label{sec:eval}
 
-Our evaluation is deliberately scoped to what the evidence
-supports: binding failure, demonstrated with captured terminal
-output and a per-artifact matrix from a December 2026 rebuild,
-closure (legitimate software works), and TCG-measured overhead.
-Large-corpus compatibility and native overhead are not yet
-measured; Section~\ref{sec:gaps} states exactly what is missing
-rather than estimating it.
+Our evaluation is deliberately scoped to what the evidence supports.
+The captured terminal output, per-artifact matrix, and TCG timings below
+are \textbf{historical experiments from a December 2026 build}. They are
+retained as external-to-CI raw artifacts; they were not rerun after the
+raw-key HMAC alignment, dynamic-loader closure, and suppression fixes in
+the current source revision and therefore are not claimed as reproductions
+of that revision. Current guarantees come from the reproducible
+known-answer, source-patch, artifact, and protected/vanilla CI tests.
+Large-corpus compatibility and native overhead are not yet measured;
+Section~\ref{sec:gaps} states exactly what is missing rather than estimating it.
 
 \subsection{Cross-host binding failure}
 
