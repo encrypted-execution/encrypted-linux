@@ -5,10 +5,14 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 A bootable x86_64 Linux where the kernel's syscall numbers, struct
-layouts, errno values, `/proc` schema and ELF exec gate are all derived
-per-build from a single master seed. On both bootable images (v3 and
-the v2 in-VM-gcc image), programs built outside the closure are refused
-by the kernel before they run.
+layouts and ELF exec gate are derived per-build from a single master
+seed, and the v3 image additionally derives errno values and the
+`/proc` schema. On both bootable images (v3 and the v2 in-VM-gcc
+image), programs built outside the closure are refused by the kernel
+before they run. Counting kernel syscall dispatch and the musl stubs
+separately, v3 has six active mechanisms and v2 four; the
+argument-register, symbol-mangling and ELF-entry-bridge work below is
+unit-demo only and is not shipped in either image.
 
 Instantiation of the [Encrypted Execution](https://www.encrypted-execution.com)
 thesis (Gore 2025) at the `<compiler-codegen-backend, ISA>` layer — the
@@ -16,12 +20,14 @@ extreme case the paper itself names (whitepaper p. 10, item 4).
 
 ## Start here: the v3 image (strongest, CI-verified)
 
-v3 layers every defense that is wired into a bootable image: 64-bit
-seed-derived syscall numbers, `CONFIG_RANDSTRUCT_FULL`, errno
+v3 layers every defense that is wired into a bootable image (six
+active mechanisms): 64-bit seed-derived kernel syscall numbers, the
+matching musl syscall stubs, `CONFIG_RANDSTRUCT_FULL`, errno
 permutation, `/proc/[pid]/status` field renames, and a per-build
 `EI_OSABI` gate in `binfmt_elf` that rejects any ELF not stamped by
-this build. Needs Docker and `qemu-system-x86_64` (on macOS use
-`gtimeout` from coreutils in place of `timeout`):
+this build. v3 has no dynamic loader; the loader identity check
+described below is v2-only. Needs Docker and `qemu-system-x86_64`
+(on macOS use `gtimeout` from coreutils in place of `timeout`):
 
 ```
 $ docker build -t encrypted-linux-image-build -f docker/Dockerfile.image-build .
@@ -180,22 +186,22 @@ layer is actually applied today (verified by `objdump` of the shipped
 |---|---|---|---|---|
 | **Kernel syscall dispatch** | Every syscall number is a 64-bit HMAC-derived value. Kernel binary-searches a sorted table to translate to canonical idx, then dispatches via `sys_call_table[]`. | `syscall.numbers` | **2⁶⁴** (1 in ~5×10¹⁶ chance per brute-force attempt) | v2, v3 |
 | **Kernel struct layouts** | `CONFIG_RANDSTRUCT_FULL` — Fisher-Yates per struct via the upstream GCC plugin. Different field offsets per build. | `kernel.randstruct.v3` | 256-bit seed, per-struct shuffle; every layout also boot-tested | v2, v3 |
-| **musl libc syscall numbers** | `bits/syscall.h.in` rewritten with 64-bit `__NR_*ULL` values; 7 hand-patched x86_64 asm files use `movabsq` for 64-bit immediates. | (uses kernel `syscall.numbers`) | matches kernel | v2, v3 |
+| **musl libc syscall numbers** | `bits/syscall.h.in` rewritten with 64-bit `__NR_*ULL` values; 7 hand-patched x86_64 asm files use `movabsq` for 64-bit immediates. | (uses kernel `syscall.numbers`) | 363 stub defines verified against the kernel's 365-entry table (two newer kernel names absent from musl 1.2.5's header) | v2, v3 |
 | **GCC argument-register ABI** | `gcc/config/i386/i386.cc` patched to externalize `x86_64_int_parameter_registers[6]` to a seed-permuted header. First arg moves from `%rdi` to whatever the seed says. | `user.abi` + `x86_64.arg_regs` | 6! = 720 permutations | unit demo only (`make demo-gcc`) |
 | **Symbol mangling** | External C functions and variables get `__abi_<8hex>` via GCC plugin OR objcopy post-pass. Stock callers cannot resolve scrambled definitions. | `user.abi` (per symbol) | 32-bit tag; duplicate tags/full destinations rejected per input | unit demo only (`make demo-mangle`, `demo-plugin`) |
 | **ELF entry bridge** | musl's `_start` patched: `mov %rsp, %r<X>` where X is the seed's arg0 register. Bridges kernel→userspace canonical handoff to the scrambling-GCC's permuted C ABI. | (uses `user.abi`) | matches GCC | not in shipped images |
-| **Errno permutation** (v3) | UAPI `asm-generic/errno{,-base}.h` and musl's `bits/errno.h` replaced with a Fisher-Yates permutation of POSIX errno values. POSIX guarantees names, not numbers. | `kernel.errno` | 133! permutations (`>10²²⁵`) | v3 |
-| **ELF EI_OSABI gates** | Per-build byte in every in-closure ELF. `binfmt_elf` checks main executables; musl checks every dynamic object before mapping, including direct-loader, preload, and `dlopen` paths. | `elf.osabi` | 192 values; readable identity marker, not a signature | v2, v3 |
+| **Errno permutation** (v3) | UAPI `asm-generic/errno{,-base}.h` and musl's `bits/errno.h` replaced with a Fisher-Yates permutation of POSIX errno values. POSIX guarantees names, not numbers. | `kernel.errno` | 131! permutations (`>10²²¹`): 133 names but 131 distinct values (`EWOULDBLOCK`=`EAGAIN`, `EDEADLOCK`=`EDEADLK`; 41 and 58 unassigned) | v3 |
+| **ELF EI_OSABI gates** | Per-build byte in every in-closure ELF. `binfmt_elf` checks main executables (v2 and v3); in v2 only, musl also checks every dynamic object before mapping, including direct-loader, preload, and `dlopen` paths. v3 has no dynamic loader. | `elf.osabi` | 192 values; readable identity marker, not a signature | v2, v3 (loader check v2 only) |
 | **/proc/[pid]/status field rename** (v3) | `fs/proc/task_mmu.c` literals replaced with per-field HMAC-derived names. Fingerprinting/privesc tooling that scrapes canonical `/proc` names breaks. | `kernel.proc_schema` | per-field seed-derived | v3 |
 
 ### What each defends against
 
 - **Overkill syscalls** — attacker can't issue meaningful syscalls without the seed-derived numbers. 2⁶⁴ search space is cryptographically infeasible.
 - **Randstruct** — attacker with a kernel write-where can't set `cred->uid = 0` because they don't know `uid`'s offset inside `struct cred`.
-- **Symbol mangling** — attacker can't `LD_PRELOAD` a malicious `libc.so` with a `printf` override; the host binary doesn't reference `printf`, it references `printf__abi_<hex>`.
-- **Register-ABI permutation** — even if attacker constructs a ROP chain inside the scrambled libc, the gadgets' calling convention is wrong; `pop %rdi; ret` no longer loads arg0.
+- **Symbol mangling** (unit demo only, not in the shipped images) — in that demo an attacker can't `LD_PRELOAD` a malicious `libc.so` with a `printf` override; the host binary doesn't reference `printf`, it references `printf__abi_<hex>`.
+- **Register-ABI permutation** (unit demo only, not in the shipped images) — in a coherently compiled permuted closure, even if an attacker constructs a ROP chain inside the scrambled libc, the gadgets' calling convention would be wrong; `pop %rdi; ret` would no longer load arg0. The shipped v2/v3 images use the canonical calling convention.
 - **Errno permutation** (v3) — exploit payloads that branch on errno values (e.g., `if (errno == EACCES) try_other_path()`) take the wrong branch; libc error-string tables look like garbage; CVE PoC scripts that grep for `ENOSYS` or `EPERM` in dmesg miss everything.
-- **ELF EI_OSABI gates** (v2 + v3) — unstamped main executables fail at `exec`; unstamped dynamic objects also fail in musl even when invoked through an already-stamped main program or direct loader. Stock-distro tools and shared payloads cannot bypass identity merely by avoiding `execve`.
+- **ELF EI_OSABI gates** (v2 + v3) — unstamped main executables fail at `exec` on both images; on v2, unstamped dynamic objects also fail in musl even when invoked through an already-stamped main program or direct loader, so stock-distro tools and shared payloads cannot bypass identity merely by avoiding `execve`. v3 has no dynamic loader and no such path.
 - **/proc field rename** (v3) — process/memory-info-scraping tooling (privesc enumerators like `linpeas`, observability agents, fingerprinting scripts) sees an unknown schema and either errors out or reports zero/blank fields.
 
 ### What it doesn't defend against (honest framing)

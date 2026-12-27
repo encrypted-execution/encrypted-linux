@@ -1,16 +1,21 @@
 # Paper: Encrypted Linux
 
 *Encrypted Linux: Per-Build ABI Scrambling as a Binding-Denial
-Mechanism* — Archishmat Gore, Encrypted Execution, December 2026.
+Mechanism* — Archishmat Gore (unaffiliated; ORCID
+0009-0002-4098-4377), December 2026. Encrypted Execution is the
+project name, not an affiliation.
 
 ## Publication status
 
 Published v1: Dec 19, 2026 on Zenodo, DOI
-[10.5281/zenodo.25435266](https://doi.org/10.5281/zenodo.25435266).
+[10.5281/zenodo.25435266](https://doi.org/10.5281/zenodo.25435266)
+(concept DOI 10.5281/zenodo.25435265).
 License for the paper: CC BY 4.0.
 
-This working-tree revision is **not a new Zenodo version and has no new
-DOI**. It updates the paper against implementation PR #14 and the follow-up
+This working-tree revision is draft version 2.0, revised Dec 27, 2026,
+prepared as a new version of v1 (IsNewVersionOf the v1 DOI above). It
+is **not yet published on Zenodo and has no new DOI**; the author
+publishes it himself. It updates the paper against implementation PR #14 and the follow-up
 build-integrity PR #16, whose final head is
 `e2923263f81471a33e95b69f3b2eab2f8ea39e06`, merged into `main` as
 `5863800ca0ebf1941ce1b7e09a91bb3b9a74f914`. A subsequent publication would be
@@ -24,18 +29,30 @@ Companion preprints: Evasive Linux, DOI
 
 ## What this revision corrects
 
-- Distinguishes mechanisms active in the v2/v3 demo images from the
-  separate register-permutation, symbol-mangling, and entry-bridge
-  demonstrations. The latter are not evidence of a completed
-  whole-system ABI transformation.
+- Distinguishes mechanisms active in the v2/v3 demo images (four in
+  v2, six in v3, counting kernel dispatch and musl stubs separately)
+  from the separate register-permutation, symbol-mangling, and
+  entry-bridge demonstrations, which are unit demos only and not
+  shipped. The latter are not evidence of a completed whole-system
+  ABI transformation. The dynamic-loader identity gate is scoped to
+  v2; v3 has no dynamic loader.
+- Corrects the errno count to 131 distinct values over 133 names
+  (`EWOULDBLOCK`=`EAGAIN`, `EDEADLOCK`=`EDEADLK`; 41 and 58
+  unassigned), so the permutation space is 131!, not 133!; discloses
+  365 kernel syscall entries against musl 1.2.5's 363 stub defines;
+  and corrects the historical TCG syscall-loop overhead range to
+  20.2–52.3% (arithmetic on the stated medians).
+- Marks the author unaffiliated (Encrypted Execution is the project,
+  not an affiliation) and adds the draft-v2 version/DOI note.
 - Documents exactly 365 distinct full-64-bit syscall values and sorted
   lookup, raw 32-byte HMAC keys and all active labels, and upstream
   `nr == -1` suppression before lookup. Seccomp/ptrace tests cover both
   musl `open` and `openat`, require the expected result and no denied
   filesystem side effect, and acknowledge classic seccomp's low-32-bit
   syscall-number view rather than claiming full-width collision-free filters.
-- Describes the current dynamic-loader invariant: complete-header and
-  identity validation before every musl object map; direct-loader,
+- Describes the current v2 dynamic-loader invariant (v3 has no
+  dynamic loader): complete-header and identity validation before
+  every musl object map; direct-loader,
   dependency, `dlopen`, and fatal `LD_PRELOAD` paths; stamping of the
   intended `ET_EXEC`/`ET_DYN` closure and in-VM executable/shared
   outputs; and exact stamped dynamic positives alongside unstamped
