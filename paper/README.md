@@ -7,25 +7,23 @@ project name, not an affiliation.
 
 ## Publication status
 
-Published v1: Dec 19, 2026 on Zenodo, DOI
-[10.5281/zenodo.25435266](https://doi.org/10.5281/zenodo.25435266)
+Published v2.0: Dec 28, 2026 on Zenodo, DOI
+[10.5281/zenodo.25729609](https://doi.org/10.5281/zenodo.25729609)
 (concept DOI 10.5281/zenodo.25435265).
+Published v1: Dec 19, 2026, DOI
+[10.5281/zenodo.25435266](https://doi.org/10.5281/zenodo.25435266).
 License for the paper: CC BY 4.0.
 
-This working-tree revision is draft version 2.0, revised Dec 27, 2026,
-prepared as a new version of v1 (IsNewVersionOf the v1 DOI above). It
-is **not yet published on Zenodo and has no new DOI**; the author
-publishes it himself. It updates the paper against implementation PR #14 and the follow-up
+Version 2.0 is a new version of v1 (IsNewVersionOf the v1 DOI above).
+It updates the paper against implementation PR #14 and the follow-up
 build-integrity PR #16, whose final head is
 `e2923263f81471a33e95b69f3b2eab2f8ea39e06`, merged into `main` as
-`5863800ca0ebf1941ce1b7e09a91bb3b9a74f914`. A subsequent publication would be
-a new version of the existing Zenodo record, not a claim that this source
-revision has already been deposited.
+`5863800ca0ebf1941ce1b7e09a91bb3b9a74f914`.
 
 Companion preprints: Evasive Linux, DOI
 [10.5281/zenodo.25402888](https://doi.org/10.5281/zenodo.25402888)
-(concept DOI, latest version); gadget entropy (EnVisen), DOI
-[10.5281/zenodo.25428398](https://doi.org/10.5281/zenodo.25428398).
+(concept DOI, latest version); gadget entropy (EnVisen), concept DOI
+[10.5281/zenodo.25428397](https://doi.org/10.5281/zenodo.25428397).
 
 ## What this revision corrects
 
@@ -43,7 +41,7 @@ Companion preprints: Evasive Linux, DOI
   and corrects the historical TCG syscall-loop overhead range to
   20.2–52.3% (arithmetic on the stated medians).
 - Marks the author unaffiliated (Encrypted Execution is the project,
-  not an affiliation) and adds the draft-v2 version/DOI note.
+  not an affiliation) and adds the v2.0 version/DOI note.
 - Documents exactly 365 distinct full-64-bit syscall values and sorted
   lookup, raw 32-byte HMAC keys and all active labels, and upstream
   `nr == -1` suppression before lookup. Seccomp/ptrace tests cover both
