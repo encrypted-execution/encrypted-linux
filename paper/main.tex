@@ -33,28 +33,43 @@
 as a Binding-Denial Mechanism}
 
 \author[1]{Archishmat Gore}
-\affil[1]{Encrypted Execution \quad \texttt{me@archisgore.com}}
+\affil[1]{Unaffiliated \quad ORCID 0009-0002-4098-4377 \quad \texttt{me@archisgore.com}}
 
-\date{December 2026}
+\date{December 27, 2026}
 
 \begin{document}
 \setlength{\emergencystretch}{2em}
 \maketitle
+
+\noindent\small\textbf{Version note.} Draft version 2.0, revised
+December 27, 2026. This is a new version of version 1, published
+December 19, 2026 as DOI
+\href{https://doi.org/10.5281/zenodo.25435266}{10.5281/zenodo.25435266}
+(concept DOI 10.5281/zenodo.25435265), licensed CC BY 4.0. The author
+is unaffiliated; Encrypted Execution is the name of the project, not
+an affiliation.
+\normalsize
 
 \begin{abstract}
 Software diversity defenses usually randomize where code and data
 sit. This paper describes a system that randomizes what the
 interfaces \emph{are}. \emph{Encrypted Linux} derives its ABI maps
 from one 256-bit master seed. In the current x86-64 Linux 6.6.30 and
-musl image sources, 365 syscalls receive distinct full-64-bit
-HMAC-derived numbers and are dispatched through a sorted lookup;
-kernel structures use \texttt{CONFIG\_RANDSTRUCT\_FULL}, and v3 adds
-errno permutation, a per-build ELF \texttt{EI\_OSABI} marker, and
-renaming of selected \texttt{/proc/[pid]/status} fields. Both image
-variants check the marker at \texttt{exec}; the dynamic musl loader
-also checks identity after a complete ELF-header read and before every
-file-backed dynamic-object mapping, including direct-loader,
-dependency, \texttt{dlopen}, and fatal-preload paths. The marker is
+musl image sources, 365 kernel syscalls receive distinct full-64-bit
+HMAC-derived numbers and are dispatched through a sorted lookup
+(musl 1.2.5 exposes 363 stub defines; two newer kernel names are
+absent from its pinned header); kernel structures use
+\texttt{CONFIG\_RANDSTRUCT\_FULL}, and v3 adds permutation of the
+131 distinct errno values (133 names, including two aliases), a
+per-build ELF \texttt{EI\_OSABI} marker, and renaming of selected
+\texttt{/proc/[pid]/status} fields. Counting kernel syscall dispatch
+and the musl stubs separately, the v3 image has six active
+mechanisms and the v2 image four (Table~\ref{tab:stack}). Both image
+variants check the marker at \texttt{exec}; only v2 has a dynamic
+musl loader, and that loader also checks identity after a complete
+ELF-header read and before every file-backed dynamic-object mapping,
+including direct-loader, dependency, \texttt{dlopen}, and
+fatal-preload paths. v3 has no dynamic loader. The marker is
 readable build metadata, not a signature or authorization decision.
 Separate unit demonstrations cover GCC argument-register
 permutation, function and exported-data symbol mangling, and an ELF
@@ -100,7 +115,11 @@ not need to be detected. It fails to bind, the way a binary for one
 architecture fails on another. Legitimate software pays a rebuild;
 the attacker pays a per-target reverse-engineering and re-targeting
 cost, and any artifact they build for one deployment is useless
-against the next.
+against the next. That full list is the design space, not the shipped
+scope: the current images activate only the mechanisms identified
+below (six in v3, four in v2), while argument-register permutation,
+symbol mangling, and the ELF entry bridge are separate unit
+demonstrations, not shipped image layers.
 
 We call the general approach \emph{Encrypted Execution}, and the
 name is chosen by analogy with homomorphic encryption
@@ -133,19 +152,23 @@ only, and evaluates it on its own.
 Contributions:
 
 \begin{enumerate}[leftmargin=*]
-\item Image sources integrating six seed-derived interface layers:
-64-bit syscall translation in kernel and musl, full kernel-structure
-randomization, and --- in v3 --- errno, ELF identity, and selected
-procfs field-name permutation (Section~\ref{sec:design}).
+\item Image sources with seed-derived interface layers, counted as
+in Table~\ref{tab:stack}: six active mechanisms in v3 (kernel syscall
+dispatch, musl syscall stubs, full kernel-structure randomization,
+errno permutation, ELF identity, and selected procfs field-name
+permutation) and four in v2 (the same list without errno and procfs
+renaming) (Section~\ref{sec:design}).
 \item Narrow, separately identified compiler demonstrations for the
 integer/pointer argument-register order, per-build function and data
 symbol mangling, and an ELF entry bridge. These are not represented
 as active image layers or as compatibility proof for every C/C++ ABI
 construct (Sections~\ref{sec:impl} and \ref{sec:limits}).
-\item Fail-closed dynamic loading for the intended in-closure object
-set: \texttt{EI\_OSABI} is checked before each musl object map, bad
+\item Fail-closed dynamic loading in v2, the only image with a
+dynamic loader, for the intended in-closure object set:
+\texttt{EI\_OSABI} is checked before each musl object map, bad
 preloads are fatal, and intended \texttt{ET\_EXEC}/\texttt{ET\_DYN}
-objects are stamped. Strict source, known-answer, and runtime tests
+objects are stamped. v3 has no dynamic loader; its ELF check is at
+\texttt{exec}. Strict source, known-answer, and runtime tests
 specify positive, negative, and vanilla controls
 (Section~\ref{sec:eval}).
 \item Explicit proof provenance and limits: current CI requirements
@@ -292,8 +315,12 @@ indices and 365 distinct scrambled values, sorted by the unsigned
 64-bit value. The kernel retains all of \texttt{regs->orig\_ax} for
 the lookup and dispatches a match through the ordinary syscall table.
 For a uniformly guessed 64-bit value, the hit probability is at most
-$365/2^{64}$. musl's seven hand-written x86-64 assembly files use
-\texttt{movabsq} so their high bits are not truncated.
+$365/2^{64}$. The 365 count is the kernel table: musl 1.2.5's pinned
+\texttt{bits/syscall.h.in} has 363 native stub defines, because two
+newer kernel syscall names are absent from that header, and the build
+requires exactly those 363 defines to be rewritten and verified
+against the 365-entry map. musl's seven hand-written x86-64 assembly
+files use \texttt{movabsq} so their high bits are not truncated.
 Upstream's \texttt{nr == -1} result is checked before lookup: seccomp
 errno results and ptrace-suppressed calls bypass dispatch, and the
 outer path preserves suppression rather than substituting
@@ -316,9 +343,14 @@ compiled permuted closure; this design inference is not a claim that
 ROP is impossible or that the current images carry this protection.
 
 \textbf{Small binding layers remain useful, with bounded meanings.}
-v3 permutes 133 errno values in kernel UAPI headers and musl and renames
-eight selected \texttt{Vm*} fields in \texttt{/proc/[pid]/status}. The
-ELF mechanism is a per-build byte in \texttt{e\_ident[EI\_OSABI]},
+v3 permutes the 131 distinct errno values in kernel UAPI headers and
+musl and renames eight selected \texttt{Vm*} fields in \texttt{/proc/[pid]/status}.
+The errno count needs care: the generator's table has 133 names over
+the range 1--133, but only 131 distinct values --- \texttt{EWOULDBLOCK}
+aliases \texttt{EAGAIN} (11) and \texttt{EDEADLOCK} aliases
+\texttt{EDEADLK} (35), while 41 and 58 are unassigned --- so the
+permutation space is $131!$, not $133!$, and aliases keep their
+target's permuted value. The ELF mechanism is a per-build byte in \texttt{e\_ident[EI\_OSABI]},
 selected from 192 values. The kernel rejects a mismatched main
 executable with \texttt{-ENOEXEC}; patched musl checks every intended
 dynamic object before mapping it. Anyone can read and copy the byte,
@@ -338,12 +370,16 @@ musl syscall stubs & Full-width \texttt{\_\_NR\_*} and \texttt{movabsq} & v2, v3
 Arg-register ABI & Six integer/pointer registers; $6!=720$ & unit demo only \\
 Symbol names & Function/data \texttt{\_\_abi\_<8hex>}; 32-bit tag & unit demo only \\
 ELF entry bridge & \texttt{\_start} register translation & not in demo images \\
-Errno values & Fisher--Yates over 133 values & v3 \\
-ELF \texttt{EI\_OSABI} & 192-value readable marker; exec and loader checks & v2, v3 \\
+Errno values & Fisher--Yates over 131 distinct values (133 names) & v3 \\
+ELF \texttt{EI\_OSABI} & 192-value readable marker; exec check v2/v3, loader check v2 only & v2, v3 \\
 procfs schema & Eight selected \texttt{status} field names & v3 \\
 \bottomrule
 \end{tabularx}
-\caption{Implemented mechanisms and actual integration scope. A table
+\caption{Implemented mechanisms and actual integration scope.
+Counting kernel dispatch and musl stubs separately, six mechanisms
+are active in the v3 image and four in v2; argument-register
+permutation, symbol mangling, and the ELF entry bridge are unit
+demonstrations only and are not shipped in either image. A table
 entry is not evidence that every mechanism is active together in one
 image. All derivations use labeled HMAC chains from the master seed.}
 \label{tab:stack}
@@ -378,8 +414,10 @@ overkill build verifies \texttt{randomize\_layout\_seed.h} and requires
 same-seed byte-identical \texttt{kernel/fork.o} and offset-source/header
 outputs.
 
-\textbf{libc and loader.} musl's
-\texttt{arch/x86\_64/bits/syscall.h.in} is rewritten with full-width values and seven assembly files use
+\textbf{libc and loader (loader gate: v2 only).} musl's
+\texttt{arch/x86\_64/bits/syscall.h.in} is rewritten with full-width
+values for its 363 stub defines (against the kernel's 365-entry
+table; see Section~\ref{sec:design}) and seven assembly files use
 \texttt{movabsq}; v3 applies the same errno map to kernel and musl. In
 the v2 dynamic image, patched musl's common \texttt{map\_library} path
 requires a complete ELF header and matching build identity before the
@@ -452,7 +490,7 @@ and generated-header equality evidence, and also passed all four jobs.
 This documentation revision retains its own independent merge checks rather
 than inheriting either outcome by assertion.
 
-\subsection{Current CI contract and loader invariant}
+\subsection{Current CI contract and v2 loader invariant}
 
 The fast checks require independent known answers for raw 32-byte HMAC
 keys (including nested derivations), deterministic regeneration, 365
@@ -573,8 +611,8 @@ schema assumption fails only where fields are renamed, while A4's one
 stock-address chain did not produce its marker on the two archived
 scrambled targets. That one ROP negative is not a gadget-coverage,
 attack-cost, or general ROP-resistance measurement. A3's archived
-``silent, exit 0'' cell is not the current loader invariant: current
-unstamped preloads must fail fatally before the main program runs, and
+``silent, exit 0'' cell is not the current v2 loader invariant: on
+v2, unstamped preloads must fail fatally before the main program runs, and
 an exact stamped preload positive must run on v2. The archived image
 also used canonical symbol names; symbol mangling remains a separate
 unit demonstration, so the matrix never established image-wide symbol
@@ -591,11 +629,14 @@ $10^7$-iteration \texttt{getpid} and \texttt{write}-to-
 \texttt{grep} workload: \texttt{getpid} 5.60\,s stock, 7.22\,s
 overkill, 6.73\,s v3; \texttt{write} 10.24\,s stock, 14.77\,s overkill
 (four retained runs; one serial line was reported lost), 15.60\,s v3;
-macro 1.91\,s stock, 2.16\,s overkill, 1.95\,s v3. The archive
-characterized these as roughly 20--50\% syscall-loop and 13\% macro
-ranges under TCG on a shared host. We retain rather than recompute
-those values from \texttt{paper/experiments/qemu-*.log}; they are not
-current-CI measurements and do not estimate native overhead. Its size
+macro 1.91\,s stock, 2.16\,s overkill, 1.95\,s v3. Arithmetic on
+those stated medians gives a 20.2--52.3\% syscall-loop range under
+TCG on a shared host (\texttt{getpid} 20.2--28.9\%, \texttt{write}
+44.2--52.3\%) and 2.1--13.1\% for the macro workload; the archive's
+``roughly 20--50\%'' characterization understated the top of the
+syscall-loop range. These percentages are recomputed from the stated
+medians, not new measurements from
+\texttt{paper/experiments/qemu-*.log}; they are not current-CI measurements and do not estimate native overhead. Its size
 comparison was 785,632 versus 781,536 bytes for scrambled and stock
 musl and 898,048 versus 889,856 bytes for the two kernels. No
 bare-metal A/B result is claimed.
@@ -688,8 +729,10 @@ internal deployment of \texttt{RANDSTRUCT}; the argument needs
 only the private-build condition Cook states.)
 
 Encrypted Linux explores extending that logic from kernel struct
-layout to userspace-visible bindings. The current image layers cover
-syscalls, errno, ELF identity, and selected procfs names; the separate
+layout to userspace-visible bindings. The current v3 image layers
+cover syscalls, errno, ELF identity, and selected procfs names (v2
+omits errno and procfs renaming, and only v2 has the dynamic-loader
+check); the separate
 compiler demos examine calling convention and symbols without claiming
 that a complete combined ABI has already been deployed. The fit is
 therefore determined by two questions: does the
@@ -800,7 +843,7 @@ the structural differences.
 \toprule
  & Code signing & Encrypted Execution \\
 \midrule
-Discriminant & One signature check at the gate & In-depth: syscall numbers, calling convention, symbols, errno, ELF ID, procfs schema \\
+Discriminant & One signature check at the gate & In-depth in the shipped images: syscall numbers, ELF ID, and (v3) errno and procfs schema; calling convention and symbols are unit demos only \\
 Secret & Single private key / trusted root; a central store to protect and to attack & Per-machine (or per-site/per-tenant) seed; for single-shot images the seed need not be stored at all --- used transiently, then forgotten \\
 Failure mode & Bypass the verification --- or steal the key --- and the gate admits anything; the check is binary & Recovering one target's permutation re-targets that target only; the next seed is a fresh problem \\
 Rotation & Re-keying means redistributing trust anchors to every verifier & Reimage with a different seed; no verifier fleet to update \\
@@ -819,8 +862,11 @@ signing key or, more commonly, bypass of the verification path
 --- and either collapses the gate completely, because past the
 gate the artifact runs on a canonical platform where every stock
 technique works. Encrypted Execution has no equivalent single
-bypass: its discriminant is distributed down to function calling
-conventions, so there is no one check to patch out, and the
+bypass: in the shipped images its discriminant is distributed across
+syscall dispatch, the ELF identity gate, and (in v3) errno and procfs
+schema --- the calling-convention and symbol layers that would extend
+it further are unit demonstrations, not shipped --- so there is no
+one check to patch out, and the
 secret is per-machine rather than a central store --- compromising
 one seed, or reverse-engineering one binary, yields that target,
 not the fleet. (Where seeds are retained, the build system that
@@ -836,10 +882,12 @@ governs artifacts; it says nothing about code that arrives as
 data --- injected script, \texttt{eval}'d payloads, dynamically
 loaded helpers --- once a signed interpreter or loader is running.
 Under Encrypted Execution, such payloads face the binding problem
-directly: code written against canonical syscall numbers, symbol
-names, and calling conventions fails to bind, because the target
-exposes no canonical ABI to write against. Legitimate in-closure
-interpreters still work --- they were rebuilt inside the closure
+directly: code written against canonical syscall numbers (and, in
+v3, canonical errno values and procfs names) fails to bind, because
+the target does not expose that canonical ABI; canonical symbol names
+and calling conventions, by contrast, still bind in the shipped
+images, since those two layers are unit demonstrations only.
+Legitimate in-closure interpreters still work --- they were rebuilt inside the closure
 --- but the attacker's stock payload text does not.
 
 Third, the honest limits, again: this is not a replacement claim.
@@ -938,7 +986,8 @@ and syntax changes (statement reordering, in progress and opt-in in
 the repository), entry-point traps (the opt-in open-tag trap
 above), per-instance dialects (one per container), and
 transformation of trusted code. Each has a counterpart in this paper:
-the lexical vocabulary in syscall numbers and the calling convention,
+the lexical vocabulary in syscall numbers and the calling convention
+(the latter a unit demonstration here, not a shipped layer),
 the open-tag trap in the \texttt{EI\_OSABI} exec gate, per-container
 dialects in per-build seeds, and the source transformer in the
 scrambled toolchain. The next runtime we intend to target is
@@ -1018,11 +1067,15 @@ engineering frictions, identified and bounded, not unknowns.
 \section{Conclusion}
 
 Encrypted Linux derives several Linux binding surfaces from one seed.
-Its current image sources combine full-width syscall dispatch,
-randstruct, ELF identity, and --- in v3 --- errno and selected procfs
-renaming; dynamic musl additionally enforces identity before every
-object map. Separate unit demos establish only narrow calling-convention
-and symbol-mangling mechanisms. Strict current tests distinguish
+Its current image sources combine full-width syscall dispatch (365
+kernel entries; 363 musl stub defines), randstruct, and ELF identity
+--- four active mechanisms in v2, six in v3 with errno permutation
+(131 distinct values over 133 names) and selected procfs renaming.
+Only v2 has a dynamic loader, and its musl additionally enforces
+identity before every object map; v3 has no dynamic loader. Separate
+unit demos establish only narrow calling-convention, symbol-mangling,
+and ELF-entry-bridge mechanisms, none of them shipped in the images.
+Strict current tests distinguish
 protected positives, meaningful negatives, and vanilla counterfactuals,
 while older matrices, ROP logs, and TCG timings remain unreproduced
 archives. The result supports per-build binding denial and re-targeting
